@@ -1291,6 +1291,12 @@ void RenderSettingsWindow() {
             ImGui::EndTabItem();
         }
 
+        if (ImGui::BeginTabItem("Xbox")) {
+            ImGui::Spacing();
+            SettingRowsLeft("Xbox");
+            ImGui::EndTabItem();
+        }
+
         if (ImGui::BeginTabItem("Controller")) {
             ImGui::Spacing();
             SettingRowsLeft("Controller");

@@ -898,6 +898,8 @@ DESKTOP_SRCS_PLATFORM = \
 	$(THESEUS_SRC)/desktop/title_maker.cpp \
 	$(THESEUS_SRC)/desktop/esde.cpp \
 	$(THESEUS_SRC)/desktop/esde_vgames.cpp \
+	$(THESEUS_SRC)/desktop/xbox_vgames.cpp \
+	$(THESEUS_SRC)/desktop/xbox_host.cpp \
 	$(THESEUS_SRC)/desktop/icon_compress.cpp \
 	$(THESEUS_SRC)/desktop/exe_icon.cpp \
 	$(THESEUS_SRC)/desktop/xdg_apps.cpp \
@@ -1094,6 +1096,7 @@ $(PROJECTM_MARKER):
 	cd $(PROJECTM_SRC) && cmake -S . -B build \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_INSTALL_PREFIX=$(PROJECTM_SRC)/install \
+		-DCMAKE_INSTALL_LIBDIR=lib \
 		-DENABLE_PLAYLIST=ON \
 		-DENABLE_SDL_UI=OFF \
 		-DENABLE_TESTING=OFF

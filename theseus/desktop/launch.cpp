@@ -14,6 +14,8 @@
 #include "host.h"
 
 #include "virtual_games.h"
+#include "xbox_vgames.h"
+#include "xbox_host.h"
 #include "stb_image.h"
 #include "path_template.h"
 #include "launchers/launcher.h"
@@ -316,6 +318,7 @@ static void SessionBegin(const char* launch, const char* final, HostProc* proc)
 
 static void SessionEnd()
 {
+	XboxHost_End();
 	double played = SessionNow() - s_session.start;
 	SessionDrop();
 	if (played < kHandOff) {
@@ -367,6 +370,20 @@ static void SessionTick()
 	}
 }
 
+// The dashboard is closing. A game it hosts has no window of its own, so it
+// must not outlive this one: ask it to quit, then end it.
+void Launch_Shutdown()
+{
+	if (!g_xboxHostActive || s_session.kind != SESSION_PROC || !s_session.proc) return;
+	XboxHost_AskQuit();
+	for (int i = 0; i < 150 && !Host_ProcDone(s_session.proc); i++) SDL_Delay(10);
+	if (!Host_ProcDone(s_session.proc)) {
+		fprintf(stderr, "[launch] hosted game didn't quit; ending it\n");
+		Host_ProcKill(s_session.proc);
+	}
+	XboxHost_End();
+}
+
 bool Launch_GameRunning()
 {
 	return s_session.kind != SESSION_NONE;
@@ -387,12 +404,19 @@ static void SpawnLaunchSpec(const char* spec, const LaunchOpts* opts)
 {
 	char finalCmd[2048];
 	HostProc* proc = NULL;
-	if (!Launch_ExpandAndSpawn(spec, opts, finalCmd, sizeof(finalCmd), &proc)) return;
+	// An xbeloader game draws into this window instead of opening its own.
+	bool ours = XboxVGames_IsOurLaunch(spec);
+	if (ours) XboxVGames_WriteLoaderEnv();
+	// MangoHud draws on the game's own window (see XboxVGames_WriteLoaderEnv).
+	bool hosted = ours && g_xboxEmu.inWindow && !g_xboxEmu.mangohud && XboxHost_Prepare();
+	bool ok = Launch_ExpandAndSpawn(spec, opts, finalCmd, sizeof(finalCmd), &proc);
+	if (hosted) XboxHost_Started(ok && proc);
+	if (!ok) return;
 	VGames_MarkPlayed(spec);
 	SessionBegin(spec, finalCmd, proc);
 
 	extern SDL_Window* g_pSDLWindow;
-	if (g_pSDLWindow) SDL_MinimizeWindow(g_pSDLWindow);
+	if (g_pSDLWindow && !g_xboxHostActive) SDL_MinimizeWindow(g_pSDLWindow);
 }
 
 // ============================================================================

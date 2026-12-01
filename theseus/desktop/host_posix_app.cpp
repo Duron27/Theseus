@@ -71,6 +71,9 @@ static void StopTee() {
 	s_teeRunning = false;
 }
 
+// For an exit that skips atexit (sdl_main's _exit): the log's last lines.
+void Host_StopLogTee() { StopTee(); }
+
 // An exec restart keeps our fds but not the tee thread, so the new process
 // would write into a pipe nobody reads. This names the real terminal and the
 // old pipe's read end so it can put stdout/stderr back first.
@@ -601,6 +604,10 @@ bool Host_ProcDone(HostProc* proc) {
 
 void Host_ProcFree(HostProc* proc) {
 	delete proc;
+}
+
+void Host_ProcKill(HostProc* proc) {
+	if (proc && !proc->done) kill(proc->pid, SIGTERM);
 }
 
 bool Host_PickFile(const char* title, char* out, size_t outSize) {

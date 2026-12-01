@@ -264,71 +264,34 @@ static bool FindDefaultXbe(FILE* fp, uint64_t dirOffset, uint32_t dirSize,
 // Public API
 // ---------------------------------------------------------------------------
 
-XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
+// Title name, title id and $$XTIMAGE of the XBE at xbeOffset in fp: an
+// ISO's default.xbe or, at offset 0, a loose one.
+static bool ReadXbeTitle(FILE* fp, uint64_t xbeOffset, uint32_t xbeSize, XisoTitleInfo& info)
 {
-    XisoTitleInfo info;
-    memset(&info, 0, sizeof(info));
-
-    FILE* fp = fopen(isoPath, "rb");
-    if (!fp) return info;
-
-    // Volume descriptor at sector 32 (byte offset 0x10000)
-    uint64_t volDescOffset = (uint64_t)XISO_VOLUME_SECTOR * XISO_SECTOR_SIZE;
-    uint8_t volDesc[2048];
-    uint32_t rootDirSector = 0, rootDirSize = 0;
-    bool foundRoot = false;
-
-    if (IsoRead(fp, volDescOffset, volDesc, sizeof(volDesc)) &&
-        memcmp(volDesc, "MICROSOFT*XBOX*MEDIA", 20) == 0) {
-        rootDirSector = volDesc[20] | (volDesc[21] << 8) |
-                       (volDesc[22] << 16) | (volDesc[23] << 24);
-        rootDirSize   = volDesc[24] | (volDesc[25] << 8) |
-                       (volDesc[26] << 16) | (volDesc[27] << 24);
-        foundRoot = true;
-    }
-
-    if (!foundRoot) {
-        fclose(fp);
-        return info;
-    }
-
-    // Find default.xbe in root directory
-    uint64_t xbeOffset = 0;
-    uint32_t xbeSize = 0;
-    uint64_t rootDirOffset = (uint64_t)rootDirSector * XISO_SECTOR_SIZE;
-
-    if (!FindDefaultXbe(fp, rootDirOffset, rootDirSize, &xbeOffset, &xbeSize)) {
-        fclose(fp);
-        return info;
-    }
-
     // Read XBE header (first 256KB should be plenty)
     uint32_t headerReadSize = 256 * 1024;
     if (headerReadSize > xbeSize) headerReadSize = xbeSize;
 
     uint8_t* xbeData = (uint8_t*)malloc(headerReadSize);
-    if (!xbeData) { fclose(fp); return info; }
+    if (!xbeData) return false;
 
     if (!IsoRead(fp, xbeOffset, xbeData, headerReadSize)) {
         free(xbeData);
-        fclose(fp);
-        return info;
+        return false;
     }
 
     // Validate XBE magic
     XbeHeader* hdr = (XbeHeader*)xbeData;
     if (hdr->magic != XBE_HEADER_MAGIC) {
         free(xbeData);
-        fclose(fp);
-        return info;
+        return false;
     }
 
     // Read certificate (at offset sizeof_image_header from start of XBE data)
     uint32_t certOffset = hdr->sizeof_image_header;
     if (certOffset + sizeof(XbeCertificate) > headerReadSize) {
         free(xbeData);
-        fclose(fp);
-        return info;
+        return false;
     }
 
     XbeCertificate* cert = (XbeCertificate*)(xbeData + certOffset);
@@ -407,9 +370,66 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     }
 
     free(xbeData);
-    fclose(fp);
-
     info.valid = true;
+    return true;
+}
+
+XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
+{
+    XisoTitleInfo info;
+    memset(&info, 0, sizeof(info));
+
+    FILE* fp = fopen(isoPath, "rb");
+    if (!fp) return info;
+
+    // Volume descriptor at sector 32 (byte offset 0x10000)
+    uint64_t volDescOffset = (uint64_t)XISO_VOLUME_SECTOR * XISO_SECTOR_SIZE;
+    uint8_t volDesc[2048];
+    uint32_t rootDirSector = 0, rootDirSize = 0;
+    bool foundRoot = false;
+
+    if (IsoRead(fp, volDescOffset, volDesc, sizeof(volDesc)) &&
+        memcmp(volDesc, "MICROSOFT*XBOX*MEDIA", 20) == 0) {
+        rootDirSector = volDesc[20] | (volDesc[21] << 8) |
+                       (volDesc[22] << 16) | (volDesc[23] << 24);
+        rootDirSize   = volDesc[24] | (volDesc[25] << 8) |
+                       (volDesc[26] << 16) | (volDesc[27] << 24);
+        foundRoot = true;
+    }
+
+    if (!foundRoot) {
+        fclose(fp);
+        return info;
+    }
+
+    // Find default.xbe in root directory
+    uint64_t xbeOffset = 0;
+    uint32_t xbeSize = 0;
+    uint64_t rootDirOffset = (uint64_t)rootDirSector * XISO_SECTOR_SIZE;
+
+    if (!FindDefaultXbe(fp, rootDirOffset, rootDirSize, &xbeOffset, &xbeSize)) {
+        fclose(fp);
+        return info;
+    }
+
+    ReadXbeTitle(fp, xbeOffset, xbeSize, info);
+    fclose(fp);
+    return info;
+}
+
+XisoTitleInfo XbeGetTitleInfo(const char* xbePath)
+{
+    XisoTitleInfo info;
+    memset(&info, 0, sizeof(info));
+    FILE* fp = fopen(xbePath, "rb");
+    if (!fp) return info;
+    uint32_t size = 0;
+    if (fseek(fp, 0, SEEK_END) == 0) {
+        long n = ftell(fp);
+        if (n > 0) size = (uint32_t)n;
+    }
+    if (size) ReadXbeTitle(fp, 0, size, info);
+    fclose(fp);
     return info;
 }
 

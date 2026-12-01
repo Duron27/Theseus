@@ -13,6 +13,7 @@
 #include "pads.h"
 #include "console_mode.h"
 #include "host.h"
+#include "xbox_vgames.h"
 
 extern char s_xemuPath[512];
 extern char s_pcsx2Path[512];
@@ -20,6 +21,9 @@ extern char g_qcowPath[512];
 extern char s_steamPath[512];
 extern char s_retroarchPath[512];
 extern char s_esdePath[512];
+extern char s_xboxGamesDir[512];
+extern char s_xboxRootDir[512];
+extern char s_xbeLoaderPath[512];
 extern bool g_showRetroArchTab, g_showSteamTab, g_showEsdeTab;
 extern bool g_retroarchFullscreen, g_returnAfterGame;
 extern int  g_audioBufferFrames;
@@ -114,6 +118,29 @@ static const char* kThemeTok[]  = { "green", "blue", "red" };
 static const int   kModeVals[] = { 0, 1, 2 };
 static const char* kModeLbl[]  = { "Windowed", "Borderless", "Fullscreen" };
 
+// The Xbox page: xbeloader's options, written to its env file at launch.
+static const int   kXScaleVals[] = { 1, 2, 4 };
+static const char* kXScaleLbl[]  = { "Native (640x480)", "2x (1280x960)", "4x (2560x1920)" };
+static const int   kXRendVals[]  = { 0, 1 };
+static const char* kXRendLbl[]   = { "Vulkan", "Software" };
+static const char* kXRendTok[]   = { "vulkan", "software" };
+static const int   kXAnisoVals[] = { 0, 2, 4, 8, 16 };
+static const char* kXAnisoLbl[]  = { "Off", "2x", "4x", "8x", "16x" };
+static const int   kXLangVals[]  = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+static const char* kXLangLbl[]   = { "English", "Japanese", "German", "French", "Spanish", "Italian",
+                                     "Korean", "Chinese", "Portuguese" };
+static const int   kXCpuVals[]   = { 0, 1 };
+static const char* kXCpuLbl[]    = { "One Core (Like the Xbox)", "All Cores" };
+static const char* kXCpuTok[]    = { "one", "all" };
+static const int   kXClockVals[] = { 0, 1 };
+static const char* kXClockLbl[]  = { "Xbox (733 MHz)", "Host" };
+static const char* kXClockTok[]  = { "xbox", "host" };
+static const int   kXMangoVals[] = { 0, 1, 2, 4 };
+static const char* kXMangoLbl[]  = { "Off", "FPS Only", "Compact Bar", "Detailed" };
+static const char* kXMangoTok[]  = { "off", "fps", "bar", "detailed" };
+static const int   kXWinVals[]   = { 1, 2, 3, 4 };
+static const char* kXWinLbl[]    = { "1x", "2x", "3x", "4x" };
+
 #define ENUM(v, l, t) (int)(sizeof(v) / sizeof(v[0])), v, l, t
 #define NOENUM 0, NULL, NULL, NULL
 
@@ -135,6 +162,9 @@ static const SettingDef kDefs[] = {
     S_PATH("SteamPath",     "Desktop", "Games",   "Steam Folder",     s_steamPath, 0),
     S_PATH("RetroArchPath", "Desktop", "Games",   "RetroArch Folder", s_retroarchPath, 0),
     S_PATH("EsdePath",      "Desktop", "Games",   "ES-DE Folder",     s_esdePath, 0),
+    S_PATH("XboxRootDir",   "Desktop", "Xbox",   "Xbox Root Folder (Games, C/E/F/G)", s_xboxRootDir, 0),
+    S_PATH("XboxGamesDir",  "Desktop", "Xbox",   "Xbox Games Folder", s_xboxGamesDir, 0),
+    S_PATH("XbeLoaderPath", "Desktop", "Xbox",   "Xbox Emulator (xbeloader)", s_xbeLoaderPath, 0),
     S_BOOL("ShowEsdeTab",   "Desktop", "Games",   "ES-DE Tab", g_showEsdeTab, "1", 0),
     S_BOOL("RetroArchFullscreen", "Desktop", "Games", "RetroArch Fullscreen", g_retroarchFullscreen, "1", 0),
     S_BOOL("ReturnAfterGame", "Desktop", "Games", "Return After a Game", g_returnAfterGame, "1", 0),
@@ -175,6 +205,39 @@ static const SettingDef kDefs[] = {
 
     { "GuideTheme", "Desktop", "Display", "Guide Color", SK_ENUM, &g_guideTheme, 0, "green", SF_STRICT,
       ENUM(kThemeVals, kThemeLbl, kThemeTok), 0, 0, 0, NULL, NULL },
+
+    { "XboxRenderScale", "Xbox", "Xbox", "Render Resolution", SK_ENUM, &g_xboxEmu.renderScale, 0, "4", SF_STRICT,
+      ENUM(kXScaleVals, kXScaleLbl, NULL), 0, 0, 0, NULL, NULL },
+    { "XboxRenderer", "Xbox", "Xbox", "Graphics", SK_ENUM, &g_xboxEmu.renderer, 0, "vulkan", SF_STRICT,
+      ENUM(kXRendVals, kXRendLbl, kXRendTok), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxFXAA",        "Xbox", "Xbox", "FXAA",                  g_xboxEmu.fxaa,        "0", 0),
+    { "XboxAnisotropic", "Xbox", "Xbox", "Anisotropic Filtering", SK_ENUM, &g_xboxEmu.aniso, 0, "0", SF_STRICT,
+      ENUM(kXAnisoVals, kXAnisoLbl, NULL), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxWidescreen",  "Xbox", "Xbox", "Widescreen (16:9)",     g_xboxEmu.widescreen,  "1", 0),
+    S_BOOL("XboxProgressive", "Xbox", "Xbox", "480p",                  g_xboxEmu.progressive, "0", 0),
+    S_BOOL("XboxInWindow",    "Xbox", "Xbox", "Play in the Dashboard Window", g_xboxEmu.inWindow, "1", 0),
+    S_BOOL("XboxFullscreen",  "Xbox", "Xbox", "Own Window Fullscreen", g_xboxEmu.fullscreen,  "0", 0),
+    { "XboxWindowScale", "Xbox", "Xbox", "Own Window Size", SK_ENUM, &g_xboxEmu.windowScale, 0, "2", SF_STRICT,
+      ENUM(kXWinVals, kXWinLbl, NULL), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxVSync",       "Xbox", "Xbox", "VSync",                 g_xboxEmu.vsync,       "1", 0),
+    { "XboxMangoHud", "Xbox", "Xbox", "MangoHud Overlay", SK_ENUM, &g_xboxEmu.mangohud, 0, "off", SF_STRICT,
+      ENUM(kXMangoVals, kXMangoLbl, kXMangoTok), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxAudio",       "Xbox", "Xbox", "Sound",                 g_xboxEmu.audio,       "1", 0),
+    S_BOOL("XboxKeyboardPad", "Xbox", "Xbox", "Keyboard as Controller", g_xboxEmu.keyboardPad, "1", 0),
+    S_BOOL("XboxMouseLook",   "Xbox", "Xbox", "Mouse as Right Stick",  g_xboxEmu.mouseLook,   "1", 0),
+    { "XboxMouseSens", "Xbox", "Xbox", "Mouse Sensitivity", SK_FLOAT, &g_xboxEmu.mouseSens, 0, "1.00",
+      SF_CLAMP, NOENUM, 0.25f, 4.0f, 0.25f, "%.2f", NULL },
+    S_BOOL("XboxInvertY",     "Xbox", "Xbox", "Invert Mouse Y",        g_xboxEmu.invertY,     "0", 0),
+    S_BOOL("XboxRumble",      "Xbox", "Xbox", "Controller Rumble",     g_xboxEmu.rumble,      "1", 0),
+    { "XboxLanguage", "Xbox", "Xbox", "Console Language", SK_ENUM, &g_xboxEmu.language, 0, "1", SF_STRICT,
+      ENUM(kXLangVals, kXLangLbl, NULL), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxNetwork",     "Xbox", "Xbox", "Network",               g_xboxEmu.network,     "1", 0),
+    { "XboxCpuMode", "Xbox", "Xbox", "Game Threads", SK_ENUM, &g_xboxEmu.cpuMode, 0, "one", SF_STRICT,
+      ENUM(kXCpuVals, kXCpuLbl, kXCpuTok), 0, 0, 0, NULL, NULL },
+    S_BOOL("XboxThreadPriorities", "Xbox", "Xbox", "Game Thread Priorities", g_xboxEmu.threadPrio, "1", 0),
+    { "XboxClock", "Xbox", "Xbox", "CPU Clock", SK_ENUM, &g_xboxEmu.clock, 0, "xbox", SF_STRICT,
+      ENUM(kXClockVals, kXClockLbl, kXClockTok), 0, 0, 0, NULL, NULL },
+    S_STR("XboxExtraOptions", "Xbox", "Xbox", "Extra Emulator Options", g_xboxEmu.extra, "", 0),
 
     { "Rumble", "Controller", "Controller", "Rumble", SK_BOOL, &g_padRumble, 0, "1", 0,
       NOENUM, 0, 0, 0, NULL, ApplyRumble },

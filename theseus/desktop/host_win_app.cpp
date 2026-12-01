@@ -472,6 +472,10 @@ bool Host_ProcDone(HostProc* proc) {
 	return !proc || WaitForSingleObject(proc->h, 0) != WAIT_TIMEOUT;
 }
 
+void Host_ProcKill(HostProc* proc) {
+	if (proc && proc->h) TerminateProcess(proc->h, 1);
+}
+
 void Host_ProcFree(HostProc* proc) {
 	if (!proc) return;
 	CloseHandle(proc->h);

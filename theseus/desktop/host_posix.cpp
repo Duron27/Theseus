@@ -196,3 +196,28 @@ uint32_t Host_LocalIPv4(uint32_t* netmask) {
 	if (netmask) *netmask = mask;
 	return addr;
 }
+
+// ---- Shared memory for a hosted game's frames (xbox_host.cpp) ----
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+void* Host_ShmCreate(size_t bytes, char* pathOut, size_t pathSize)
+{
+	struct stat st;
+	const char* dir = (stat("/dev/shm", &st) == 0 && S_ISDIR(st.st_mode)) ? "/dev/shm" : "/tmp";
+	snprintf(pathOut, pathSize, "%s/theseus-xbhost-%d", dir, (int)getpid());
+	int fd = open(pathOut, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0) return NULL;
+	if (ftruncate(fd, (off_t)bytes) != 0) { close(fd); unlink(pathOut); return NULL; }
+	void* p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) { unlink(pathOut); return NULL; }
+	return p;
+}
+
+void Host_ShmFree(void* p, size_t bytes, const char* path)
+{
+	if (p) munmap(p, bytes);
+	if (path && *path) unlink(path);
+}

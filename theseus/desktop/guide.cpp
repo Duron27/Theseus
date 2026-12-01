@@ -302,6 +302,28 @@ static const char* SettingHelp(const SettingDef& d)
         { "HideDuplicateGames",  "A game in Steam and ES-DE shows once: Steam first, then yours, then ES-DE." },
         { "Rumble",              "A short buzz when the guide can't do what you asked." },
         { "ButtonStyle",         "The buttons the guide shows. Match the Pad follows the pad you used last." },
+        { "XboxRenderScale",     "Draws Xbox games at this multiple of 640x480, then smooths it down. 4x is sharpest." },
+        { "XboxRenderer",        "Vulkan uses your graphics card. Software is slow; only for testing." },
+        { "XboxAnisotropic",     "Sharper textures on floors and walls seen at an angle." },
+        { "XboxFXAA",            "Softens jagged edges a little more. Cheap." },
+        { "XboxWidescreen",      "Tells games the TV is 16:9. Games that support it draw wider." },
+        { "XboxProgressive",     "Tells games the TV takes 480p." },
+        { "XboxInWindow",        "Games show inside this window. Off, each game opens its own window." },
+        { "XboxFullscreen",      "A game in its own window starts fullscreen." },
+        { "XboxWindowScale",     "How big a game's own window opens." },
+        { "XboxVSync",           "Matches the monitor's refresh. Off can tear." },
+        { "XboxMangoHud",        "FPS, CPU and GPU over the game. Needs MangoHud installed; games open in their own window." },
+        { "XboxAudio",           "Sound from Xbox games." },
+        { "XboxKeyboardPad",     "Z X C V = A B X Y, Enter = Start, WASD and IJKL = the sticks." },
+        { "XboxMouseLook",       "Click the game to grab the mouse; Esc lets it go." },
+        { "XboxLanguage",        "The language games read from the console's settings." },
+        { "XboxNetwork",         "An emulated network card behind NAT, for games and apps that go online." },
+        { "XboxCpuMode",         "One core runs games as the Xbox did. All cores can help some games and break others." },
+        { "XboxThreadPriorities","Gives game threads the priorities they ask for, as the Xbox does." },
+        { "XboxClock",           "Xbox keeps games at the right speed. Host is only for testing." },
+        { "XboxExtraOptions",    "For testing: NAME=VALUE pairs passed to the emulator, separated by spaces." },
+        { "XbeLoaderPath",       "The xbeloader program. Empty uses the one beside UIX Desktop." },
+        { "XboxRootDir",         "The folder holding Games and the virtual hard disk (C, E, F, G)." },
         { "SwapConfirm",         "Nintendo style: the right face button selects and the bottom one goes back." },
     };
     for (size_t i = 0; i < sizeof(kHelp) / sizeof(kHelp[0]); i++)
@@ -313,7 +335,7 @@ static const char* SettingHelp(const SettingDef& d)
     return "Left and right change it.";
 }
 
-static const char* kPages[] = { "General", "Display", "Audio", "Media", "Games", "Controller" };
+static const char* kPages[] = { "General", "Display", "Audio", "Media", "Games", "Xbox", "Controller" };
 static const int   kPageCount = (int)(sizeof(kPages) / sizeof(kPages[0]));
 
 // Each page's rows in blocks: "#" starts a caption, the rest are keys. A
@@ -344,9 +366,17 @@ static const char* const kGamesRows[] = {
     "#Library", "HideDuplicateGames", "FetchGameArt", "SteamGridDBKey",
     "#Title Maker tabs", "ShowSteamTab", "ShowRetroArchTab", "ShowEsdeTab", NULL,
 };
+static const char* const kXboxRows[] = {
+    "#Graphics", "XboxRenderScale", "XboxRenderer", "XboxAnisotropic", "XboxFXAA", "XboxWidescreen", "XboxProgressive",
+    "#Window", "XboxInWindow", "XboxVSync", "XboxFullscreen", "XboxWindowScale", "XboxMangoHud",
+    "#Sound and controls", "XboxAudio", "XboxRumble", "XboxKeyboardPad", "XboxMouseLook", "XboxMouseSens", "XboxInvertY",
+    "#Console", "XboxLanguage", "XboxNetwork", "XboxCpuMode", "XboxThreadPriorities", "XboxClock",
+    "#Folders", "XboxRootDir", "XboxGamesDir", "XbeLoaderPath",
+    "#Advanced", "XboxExtraOptions", NULL,
+};
 static const char* const kControllerRows[] = { "Rumble", "ButtonStyle", "SwapConfirm", NULL };
 static const char* const* const kPageRows[] = {
-    kGeneralRows, kDisplayRows, kAudioRows, kMediaRows, kGamesRows, kControllerRows,
+    kGeneralRows, kDisplayRows, kAudioRows, kMediaRows, kGamesRows, kXboxRows, kControllerRows,
 };
 
 static bool PageLists(const char* key)

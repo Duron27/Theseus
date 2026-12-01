@@ -91,12 +91,19 @@ bool Host_ProcDone(HostProc* proc);
 // run from inside the AppImage doesn't load ours. POSIX only.
 bool Host_RunWait(const char* const* argv);
 void Host_ProcFree(HostProc* proc);
+// Ends the child outright (SIGTERM / TerminateProcess). Doesn't wait.
+void Host_ProcKill(HostProc* proc);
 // Native "open file" dialog. False on cancel or when there isn't one.
 bool Host_PickFile(const char* title, char* out, size_t outSize);
 // Full path of the running executable.
 bool Host_ExePath(char* out, size_t outSize);
 // Show a folder in the OS file manager. Doesn't wait.
 void Host_OpenFolder(const char* dir);
+// A file both this process and a child map: bytes long, zeroed, its path in
+// pathOut for the child to open. NULL where there's no such thing (Windows
+// today). Host_ShmFree unmaps and deletes it.
+void* Host_ShmCreate(size_t bytes, char* pathOut, size_t pathSize);
+void  Host_ShmFree(void* p, size_t bytes, const char* path);
 // Set an environment variable for this process and what it starts. NULL removes it.
 void Host_SetEnv(const char* name, const char* value);
 // A value under HKEY_CURRENT_USER as text (numbers in decimal). Always false off Windows.

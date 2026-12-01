@@ -25,6 +25,9 @@ typedef struct {
 // Returns info with valid=true on success. Caller must free titleImageRGBA if non-NULL.
 XisoTitleInfo XisoGetTitleInfo(const char* isoPath);
 
+// The same, from a loose (extracted) XBE file.
+XisoTitleInfo XbeGetTitleInfo(const char* xbePath);
+
 // Save the title image as a JPEG file (128x128)
 // Returns true on success.
 bool XisoSaveTitleImage(const XisoTitleInfo* info, const char* outputPath);

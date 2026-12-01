@@ -27,6 +27,8 @@
 #include "app_paths.h"
 #include "display.h"
 #include "esde.h"
+#include "xbox_vgames.h"
+#include "xbox_host.h"
 #include "esde_vgames.h"
 #include "guide.h"
 #include "console_mode.h"
@@ -259,7 +261,7 @@ static void ApplyEffectiveMute()
     extern bool g_xcloudFullscreen;
     extern bool MilkdropWindow_IsOpen();
     bool focusLost = !g_windowFocused && !MilkdropWindow_IsOpen();
-    bool shouldMute = g_audioMuted || focusLost || g_mediaFullscreen || g_xcloudFullscreen;
+    bool shouldMute = g_audioMuted || focusLost || g_mediaFullscreen || g_xcloudFullscreen || g_xboxHostActive;
     if (shouldMute) DashAudio_MuteAll();
     else            DashAudio_UnmuteAll();
 }
@@ -516,7 +518,7 @@ static void PreSwapOverlays() {
 
     // Menu bar (F10 hides it outright, otherwise it autohides to the top
     // edge). In fullscreen video it also follows the OSD chrome.
-    if (MenuBarVisible() && !g_xcloudFullscreen && (!g_mediaFullscreen || MediaUI_OsdVisible())) {
+    if (MenuBarVisible() && !g_xcloudFullscreen && !g_xboxHostActive && (!g_mediaFullscreen || MediaUI_OsdVisible())) {
         RenderMainMenuBar();
         // Hints ride with the menus: shown when they are, gone when they are.
     }
@@ -711,7 +713,7 @@ bool g_vsyncChangeRequested = false;
 // Minimized, hidden or covered. Video, xCloud and MilkDrop keep full speed.
 static bool WindowOutOfSight()
 {
-    if (!g_pSDLWindow || g_mediaFullscreen || g_xcloudFullscreen || MilkdropWindow_IsOpen()) return false;
+    if (!g_pSDLWindow || g_mediaFullscreen || g_xcloudFullscreen || g_xboxHostActive || MilkdropWindow_IsOpen()) return false;
     if (SDL_GetWindowFlags(g_pSDLWindow) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return true;
     return Host_WindowOccluded(g_pSDLWindow);
 }
@@ -1401,6 +1403,7 @@ int main(int argc, char* argv[]) {
     // earlier means staring at no window at all. The launcher reads VGames
     // lazily off the generation counter, so arriving late costs nothing.
     if (g_showEsdeTab && s_esdePath[0]) EsdeVGames_Sync(s_esdePath);
+    XboxVGames_Sync();
 
     fprintf(stdout, "[Desktop] Ready\n");
 
@@ -1442,9 +1445,13 @@ int main(int argc, char* argv[]) {
     Uint64 perfFreq = SDL_GetPerformanceFrequency();
     while (running) {
         Frame_Begin();
+        XboxVGames_Poll();
         Frame_PhaseBegin(FP_EVENTS);
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            // A hosted Xbox game owns the keys and pads; the dashboard
+            // doesn't see them until it closes.
+            if (g_xboxHostActive && XboxHost_HandleEvent(&event)) continue;
             // Let ImGui handle events first
             ImGui_ImplSDL2_ProcessEvent(&event);
             Guide_HandleEvent(&event);
@@ -1787,12 +1794,18 @@ int main(int argc, char* argv[]) {
             s_prevXcloudFs = g_xcloudFullscreen;
             ApplyEffectiveMute();
         }
+        static bool s_prevXboxHost = false;
+        if (g_xboxHostActive != s_prevXboxHost) {
+            s_prevXboxHost = g_xboxHostActive;
+            ApplyEffectiveMute();
+        }
+        XboxHost_Frame();
 
         Guide_Frame();
         extern void MediaUI_PadFrame();
         MediaUI_PadFrame();
 
-        if (!g_mediaFullscreen && !g_xcloudFullscreen) {
+        if (!g_mediaFullscreen && !g_xcloudFullscreen && !g_xboxHostActive) {
             FramePhaseScope advance(FP_ADVANCE);
             Advance();
         }
@@ -1817,6 +1830,8 @@ int main(int argc, char* argv[]) {
             MediaUI_DrawFullscreenVideo();
         } else if (g_xcloudFullscreen) {
             XcloudUI_DrawFullscreenVideo();
+        } else if (g_xboxHostActive) {
+            XboxHost_Draw();
         } else {
             Draw();
         }
@@ -1944,7 +1959,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Cleanup
+    // Cleanup. A hosted game goes first: nothing below may leave it running.
+    {
+        extern void Launch_Shutdown();
+        Launch_Shutdown();
+    }
     XapEditor_Cleanup();
     Guide_Shutdown();
     Pads_Shutdown();
@@ -1963,7 +1982,18 @@ int main(int argc, char* argv[]) {
     // shutdown ran first those destroys segfault on a dead context.
     // The OS reclaims everything at process exit.
     SDL_DestroyWindow(g_pSDLWindow);
-    SDL_Quit();
-
-    return 0;
+    // End here, without SDL_Quit or exit(): the bgfx render thread and the
+    // GL driver's threads are still alive (no bgfx::shutdown, see above),
+    // and SDL_Quit unloading the driver under them, then the static
+    // destructors and _dl_fini running, crashed the dashboard on close.
+    // Settings and saves are written by the cleanup above; the OS takes the
+    // rest.
+#ifndef _WIN32
+    {
+        extern void Host_StopLogTee();
+        Host_StopLogTee();
+    }
+#endif
+    fflush(NULL);
+    _exit(0);
 }

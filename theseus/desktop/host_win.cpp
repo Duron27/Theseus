@@ -211,3 +211,12 @@ uint32_t Host_LocalIPv4(uint32_t* netmask) {
 	if (netmask) *netmask = 0;
 	return addr;
 }
+
+// No hosted games on Windows yet (xbeloader is Linux only).
+void* Host_ShmCreate(size_t, char* pathOut, size_t pathSize)
+{
+	if (pathSize) pathOut[0] = 0;
+	return NULL;
+}
+
+void Host_ShmFree(void*, size_t, const char*) {}
