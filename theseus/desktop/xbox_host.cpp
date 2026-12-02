@@ -142,9 +142,8 @@ void XboxHost_Frame()
 	// Back + Start held on any pad.
 	bool combo = false;
 	for (int i = 0; i < Pads_Count() && !combo; i++) {
-		SDL_GameController* gc = Pads_Get(i);
-		combo = gc && SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK) &&
-		        SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START);
+		combo = Pads_PadButton(i, SDL_CONTROLLER_BUTTON_BACK) &&
+		        Pads_PadButton(i, SDL_CONTROLLER_BUTTON_START);
 	}
 	Uint32 now = SDL_GetTicks();
 	if (!combo) s_comboSinceMs = 0;

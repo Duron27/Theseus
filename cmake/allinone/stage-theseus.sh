@@ -6,7 +6,7 @@
 set -e
 SRC="$1"; DST="$2"
 mkdir -p "$DST"
-for f in "$SRC"/theseus "$SRC"/theseus.exe "$SRC"/*.dll; do
+for f in "$SRC"/theseus "$SRC"/theseus.exe "$SRC"/eboot.bin "$SRC"/*.dll; do
     [ -f "$f" ] && cp -a "$f" "$DST/"
 done
 for d in lib Configs Data Library; do

@@ -4,16 +4,29 @@
 // active one leaves, the one used most recently takes over.
 
 #include "std.h"
+#include <cstring>
 #include <string>
 #include <vector>
 #include <SDL.h>
 #include "pads.h"
+#ifdef __ORBIS__
+// The OpenOrbis SDL2 (2.0.9) PS4 joystick driver lists the DualShock 4 but
+// never updates its state, so on the PS4 each pad's buttons and sticks come
+// straight from libScePad; SDL still provides the pad list, hot plug and names.
+#include <string.h>
+#include <orbis/Pad.h>
+#include <orbis/UserService.h>
+#endif
 
 struct Pad {
     SDL_GameController* gc;
     SDL_JoystickID id;
     Uint32 used;    // when it was last pressed, on s_clock
     Uint32 held;    // its buttons and directions last frame
+#ifdef __ORBIS__
+    int32_t ps4;        // libScePad handle, < 0 if none
+    OrbisPadData st;    // its state this frame
+#endif
 };
 
 bool g_padRumble = true;
@@ -31,6 +44,73 @@ static int Find(SDL_JoystickID id)
     return -1;
 }
 
+#ifdef __ORBIS__
+// The libScePad handle for the n-th pad: SDL's PS4 driver opens one pad per
+// signed-in user, in login-list order, so the n-th user's standard pad.
+static int32_t Ps4Handle(int n)
+{
+    OrbisUserServiceLoginUserIdList users;
+    memset(&users, 0xFF, sizeof(users));
+    int32_t user = -1;
+    if (sceUserServiceGetLoginUserIdList(&users) == 0) {
+        for (int i = 0, k = 0; i < ORBIS_USER_SERVICE_MAX_LOGIN_USERS; i++)
+            if (users.userId[i] != -1 && k++ == n) { user = users.userId[i]; break; }
+    }
+    if (user == -1 && n == 0) sceUserServiceGetInitialUser(&user);
+    int32_t h = user == -1 ? -1 : scePadGetHandle(user, 0, 0);
+    if (h < 0 && user != -1) {
+        scePadInit();
+        h = scePadOpen(user, 0, 0, NULL);
+    }
+    return h;
+}
+
+static bool Ps4Button(const OrbisPadData& d, SDL_GameControllerButton b)
+{
+    static const uint32_t kBits[SDL_CONTROLLER_BUTTON_MAX] = {
+        ORBIS_PAD_BUTTON_CROSS, ORBIS_PAD_BUTTON_CIRCLE, ORBIS_PAD_BUTTON_SQUARE,
+        ORBIS_PAD_BUTTON_TRIANGLE, ORBIS_PAD_BUTTON_TOUCH_PAD /* back */, 0 /* guide */,
+        ORBIS_PAD_BUTTON_OPTIONS /* start */, ORBIS_PAD_BUTTON_L3, ORBIS_PAD_BUTTON_R3,
+        ORBIS_PAD_BUTTON_L1, ORBIS_PAD_BUTTON_R1, ORBIS_PAD_BUTTON_UP, ORBIS_PAD_BUTTON_DOWN,
+        ORBIS_PAD_BUTTON_LEFT, ORBIS_PAD_BUTTON_RIGHT,
+    };
+    return b >= 0 && b < SDL_CONTROLLER_BUTTON_MAX && (d.buttons & kBits[b]) != 0;
+}
+
+static Sint16 Ps4Axis(const OrbisPadData& d, SDL_GameControllerAxis a)
+{
+    // Sticks are 0..255 with 128 centred (down/right positive, like SDL);
+    // triggers 0..255.
+    int v;
+    switch (a) {
+    case SDL_CONTROLLER_AXIS_LEFTX:  v = d.leftStick.x;  break;
+    case SDL_CONTROLLER_AXIS_LEFTY:  v = d.leftStick.y;  break;
+    case SDL_CONTROLLER_AXIS_RIGHTX: v = d.rightStick.x; break;
+    case SDL_CONTROLLER_AXIS_RIGHTY: v = d.rightStick.y; break;
+    case SDL_CONTROLLER_AXIS_TRIGGERLEFT:  return (Sint16)(d.analogButtons.l2 * 32767 / 255);
+    case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return (Sint16)(d.analogButtons.r2 * 32767 / 255);
+    default: return 0;
+    }
+    return (Sint16)(v * 257 - 32768);
+}
+#endif
+
+static bool PadButton(const Pad& p, SDL_GameControllerButton b)
+{
+#ifdef __ORBIS__
+    if (p.ps4 >= 0) return Ps4Button(p.st, b);
+#endif
+    return SDL_GameControllerGetButton(p.gc, b) != 0;
+}
+
+static Sint16 PadAxis(const Pad& p, SDL_GameControllerAxis a)
+{
+#ifdef __ORBIS__
+    if (p.ps4 >= 0) return Ps4Axis(p.st, a);
+#endif
+    return SDL_GameControllerGetAxis(p.gc, a);
+}
+
 static void Open(int index)
 {
     if (!SDL_IsGameController(index)) return;
@@ -38,14 +118,21 @@ static void Open(int index)
     if (id < 0 || Find(id) >= 0) return;
     SDL_GameController* gc = SDL_GameControllerOpen(index);
     if (!gc) {
-        fprintf(stderr, "[Input] Couldn't open controller %d: %s\n", index, SDL_GetError());
+        Trace("[Input] Couldn't open controller %d: %s\n", index, SDL_GetError());
         return;
     }
-    Pad p = { gc, id, 0, 0 };
+    Pad p;
+    memset(&p, 0, sizeof(p));
+    p.gc = gc;
+    p.id = id;
+#ifdef __ORBIS__
+    p.ps4 = Ps4Handle((int)s_pads.size());
+    Trace("[Input] PS4 pad %d: libScePad handle %08x\n", (int)s_pads.size(), (unsigned)p.ps4);
+#endif
     s_pads.push_back(p);
     if (s_active < 0) s_active = id;
     const char* name = SDL_GameControllerName(gc);
-    fprintf(stdout, "[Input] Controller connected: %s (%d connected)\n", name ? name : "?", (int)s_pads.size());
+    Trace("[Input] Controller connected: %s (%d connected)\n", name ? name : "?", (int)s_pads.size());
 }
 
 static void Close(int i)
@@ -70,6 +157,7 @@ static void OpenNew()
     int n = SDL_NumJoysticks();
     if (n == s_seen) return;
     s_seen = n;
+    Trace("[Input] %d joystick(s) visible to SDL\n", n);
     for (int i = 0; i < n; i++) Open(i);
 }
 
@@ -84,15 +172,15 @@ void Pads_HandleEvent(const SDL_Event* e)
 }
 
 // Buttons, triggers and sticks past half, one bit each.
-static Uint32 Held(SDL_GameController* gc)
+static Uint32 Held(const Pad& p)
 {
     Uint32 bits = 0;
     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < 20; b++)
-        if (SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)b)) bits |= 1u << b;
-    if (SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000)  bits |= 1u << 20;
-    if (SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000) bits |= 1u << 21;
+        if (PadButton(p, (SDL_GameControllerButton)b)) bits |= 1u << b;
+    if (PadAxis(p, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000)  bits |= 1u << 20;
+    if (PadAxis(p, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000) bits |= 1u << 21;
     for (int a = 0; a < 4; a++) {
-        int v = SDL_GameControllerGetAxis(gc, (SDL_GameControllerAxis)a);
+        int v = PadAxis(p, (SDL_GameControllerAxis)a);
         if (v < -16384) bits |= 1u << (22 + a * 2);
         if (v > 16384)  bits |= 1u << (23 + a * 2);
     }
@@ -100,6 +188,11 @@ static Uint32 Held(SDL_GameController* gc)
 }
 
 static void DevVirtualPads();
+
+#ifdef __ORBIS__
+static Uint32 s_ps4RumbleUntil;
+static int32_t s_ps4RumbleHandle = -1;
+#endif
 
 void Pads_Update()
 {
@@ -110,13 +203,29 @@ void Pads_Update()
 
     for (size_t i = 0; i < s_pads.size(); i++) {
         Pad& p = s_pads[i];
-        Uint32 held = Held(p.gc);
+#ifdef __ORBIS__
+        if (p.ps4 >= 0) {
+            OrbisPadData d;
+            memset(&d, 0, sizeof(d));
+            if (scePadReadState(p.ps4, &d) == 0 && d.connected) p.st = d;
+            else { memset(&p.st, 0, sizeof(p.st)); p.st.leftStick.x = p.st.leftStick.y = 128;
+                   p.st.rightStick.x = p.st.rightStick.y = 128; }
+        }
+#endif
+        Uint32 held = Held(p);
         if (held & ~p.held) {
             p.used = ++s_clock;
             s_active = p.id;
         }
         p.held = held;
     }
+#ifdef __ORBIS__
+    if (s_ps4RumbleHandle >= 0 && SDL_TICKS_PASSED(SDL_GetTicks(), s_ps4RumbleUntil)) {
+        OrbisPadVibeParam off = { 0, 0 };
+        scePadSetVibration(s_ps4RumbleHandle, &off);
+        s_ps4RumbleHandle = -1;
+    }
+#endif
 }
 
 void Pads_Shutdown()
@@ -151,8 +260,23 @@ bool Pads_Button(SDL_GameControllerButton button)
 {
     button = Pads_Map(button);
     for (size_t i = 0; i < s_pads.size(); i++)
-        if (SDL_GameControllerGetButton(s_pads[i].gc, button)) return true;
+        if (PadButton(s_pads[i], button)) return true;
     return false;
+}
+
+bool Pads_PadButton(int i, SDL_GameControllerButton button)
+{
+    return i >= 0 && i < (int)s_pads.size() && PadButton(s_pads[i], button);
+}
+
+Sint16 Pads_PadAxis(int i, SDL_GameControllerAxis axis)
+{
+    return i >= 0 && i < (int)s_pads.size() ? PadAxis(s_pads[i], axis) : 0;
+}
+
+int Pads_ActiveIndex()
+{
+    return Find(s_active);
 }
 
 int Pads_Style()
@@ -190,6 +314,16 @@ void Pads_Rumble(float strength, Uint32 ms)
     SDL_GameController* gc = Pads_Active();
     if (!g_padRumble || !gc) return;
     float s = strength < 0.0f ? 0.0f : strength > 1.0f ? 1.0f : strength;
+#ifdef __ORBIS__
+    int a = Find(s_active);
+    if (a >= 0 && s_pads[a].ps4 >= 0) {
+        OrbisPadVibeParam v = { (uint8_t)(s * 0.6f * 255.0f), (uint8_t)(s * 255.0f) };
+        scePadSetVibration(s_pads[a].ps4, &v);
+        s_ps4RumbleHandle = s_pads[a].ps4;
+        s_ps4RumbleUntil = SDL_GetTicks() + ms;
+        return;
+    }
+#endif
     // The low motor is the heavy one; a touch less of it keeps short ones crisp.
     SDL_GameControllerRumble(gc, (Uint16)(s * 0.6f * 65535.0f), (Uint16)(s * 65535.0f), ms);
 }
@@ -198,7 +332,7 @@ Sint16 Pads_Axis(SDL_GameControllerAxis axis)
 {
     int best = 0;
     for (size_t i = 0; i < s_pads.size(); i++) {
-        int v = SDL_GameControllerGetAxis(s_pads[i].gc, axis);
+        int v = PadAxis(s_pads[i], axis);
         if (abs(v) > abs(best)) best = v;
     }
     return (Sint16)best;

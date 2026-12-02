@@ -39,9 +39,22 @@ namespace ImGui
     {
     public:
 
+        static std::filesystem::path SafeCurrentPath() noexcept
+        {
+            std::error_code ec;
+            std::filesystem::path p = std::filesystem::current_path(ec);
+            if (!ec && !p.empty())
+                return p;
+#ifdef __ORBIS__
+            return std::filesystem::path("/app0");
+#else
+            return std::filesystem::path("/");
+#endif
+        }
+
         explicit FileBrowser(
             ImGuiFileBrowserFlags flags = 0,
-            std::filesystem::path defaultDirectory = std::filesystem::current_path());
+            std::filesystem::path defaultDirectory = SafeCurrentPath());
 
         FileBrowser(const FileBrowser &copyFrom);
 
@@ -74,10 +87,10 @@ namespace ImGui
         bool HasSelected() const noexcept;
 
         // set current browsing directory
-        bool SetDirectory(const std::filesystem::path &dir = std::filesystem::current_path());
+        bool SetDirectory(const std::filesystem::path &dir = SafeCurrentPath());
 
         // legacy interface. use SetDirectory instead.
-        bool SetPwd(const std::filesystem::path &dir = std::filesystem::current_path())
+        bool SetPwd(const std::filesystem::path &dir = SafeCurrentPath())
         {
             return SetDirectory(dir);
         }
@@ -1137,7 +1150,9 @@ inline void ImGui::FileBrowser::UpdateFileRecords()
 
 inline void ImGui::FileBrowser::SetCurrentDirectoryUncatched(const std::filesystem::path &pwd)
 {
-    currentDirectory_ = absolute(pwd);
+    std::error_code ec;
+    std::filesystem::path abs = std::filesystem::absolute(pwd, ec);
+    currentDirectory_ = ec ? pwd : abs;
     UpdateFileRecords();
 
     bool shouldClearInputNameBuffer = true;
@@ -1183,12 +1198,14 @@ inline bool ImGui::FileBrowser::SetCurrentDirectoryInternal(
         }
         catch(...)
         {
-            SetCurrentDirectoryUncatched(defaultDirectory_);
+            try { SetCurrentDirectoryUncatched(defaultDirectory_); }
+            catch(...) { currentDirectory_ = defaultDirectory_; }
         }
     }
     else
     {
-        SetCurrentDirectoryUncatched(defaultDirectory_);
+        try { SetCurrentDirectoryUncatched(defaultDirectory_); }
+        catch(...) { currentDirectory_ = defaultDirectory_; }
     }
 
     return false;

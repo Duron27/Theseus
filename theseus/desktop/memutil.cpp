@@ -5,6 +5,11 @@
 #include "std.h"
 #include "dashapp.h"
 
+#ifdef __ORBIS__
+// stdout/stderr don't reach klog on the PS4; report this one directly.
+#include <orbis/libkernel.h>
+#endif
+
 extern bool CleanupTextureCache();
 extern bool CleanupMeshCache();
 
@@ -27,6 +32,17 @@ int __cdecl NewFailed(size_t nBytes)
 	else
 	{
 		fprintf(stderr, "xdash: out of memory (failed to allocate %d bytes)\n", (int)nBytes);
+#ifdef __ORBIS__
+		{
+			size_t flex = 0;
+			// OpenOrbis declares it taking size_t; the real one takes size_t*.
+			((int32_t (*)(size_t*))sceKernelAvailableFlexibleMemorySize)(&flex);
+			char msg[160];
+			snprintf(msg, sizeof(msg), "xdash: out of memory (failed to allocate %d bytes, %zu bytes flexible memory free)\n",
+			         (int)nBytes, flex);
+			sceKernelDebugOutText(0, msg);
+		}
+#endif
 		exit(1);
 	}
 

@@ -6,6 +6,10 @@
 #include "dashapp.h"
 #include "node.h"
 
+#ifdef __ORBIS__
+#include <orbis/libkernel.h>
+#endif
+
 // Prints like printf to stderr. A leading \001 or \007 (the Xbox's severity
 // marks) is dropped; messages past 511 characters are cut.
 extern "C" void Trace(const char* szMsg, ...)
@@ -16,7 +20,20 @@ extern "C" void Trace(const char* szMsg, ...)
 	vsnprintf(text, sizeof(text), szMsg, args);
 	va_end(args);
 
-	fputs(text[0] == '\001' || text[0] == '\007' ? text + 1 : text, stderr);
+	const char* msg = text[0] == '\001' || text[0] == '\007' ? text + 1 : text;
+	fputs(msg, stderr);
+#ifdef __ORBIS__
+	// stderr does not reach klog on the PS4 (the log tee gets nothing there),
+	// so Trace, the app's main log, also goes straight to the kernel log.
+	sceKernelDebugOutText(0, msg);
+	// klog capture can drop or stall, so keep a copy on disk too (pulled
+	// over FTP from /data/theseus_trace.log).
+	static FILE* s_traceFile = fopen("/data/theseus_trace.log", "w");
+	if (s_traceFile) {
+		fprintf(s_traceFile, "[%7.3f] %s", sceKernelGetProcessTime() / 1e6, msg);
+		fflush(s_traceFile);
+	}
+#endif
 }
 
 void TheseusGetErrorString(HRESULT hr, char* szErrorBuf, int cchErrorBuf)

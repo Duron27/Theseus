@@ -10,7 +10,7 @@
 #  if defined(THESEUS_DESKTOP)
 #    error "_XBOX and THESEUS_DESKTOP are both set. Pick one target."
 #  endif
-#  if defined(THESEUS_HOST_WIN) || defined(THESEUS_HOST_MAC) || defined(THESEUS_HOST_LINUX)
+#  if defined(THESEUS_HOST_WIN) || defined(THESEUS_HOST_MAC) || defined(THESEUS_HOST_LINUX) || defined(THESEUS_HOST_PS4)
 #    error "The Xbox build has no host OS."
 #  endif
 #else
@@ -25,7 +25,9 @@
 #    define THESEUS_HOST_MAC 1
 #  elif defined(__linux__)
 #    define THESEUS_HOST_LINUX 1
+#  elif defined(__ORBIS__)
+#    define THESEUS_HOST_PS4 1
 #  else
-#    error "Unknown desktop host OS. Theseus builds for Windows, macOS and Linux."
+#    error "Unknown desktop host OS. Theseus builds for Windows, macOS, Linux and PS4."
 #  endif
 #endif

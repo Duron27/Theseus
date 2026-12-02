@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "xbox360": {
+      "command": "python3",
+      "args": ["/home/arinmal/AndroidStudioProjects/360_OS/Theseus-allinone/tools/mcp/xbox360_mcp.py"],
+      "env": {
+        "XENON_HOST": "192.168.1.65",
+        "XENON_FTP_USER": "xboxftp",
+        "XENON_FTP_PASS": "xboxftp",
+        "XELOADER_ELF": "/home/arinmal/AndroidStudioProjects/360_OS/xbeloader/bin/xeloader.elf"
+      }
+    },
+    "ps4": {
+      "command": "python3",
+      "args": ["/home/arinmal/AndroidStudioProjects/360_OS/Theseus-allinone/tools/mcp/ps4_mcp.py"],
+      "env": {
+        "PS4_HOST": "192.168.1.111",
+        "PS4_FTP_PORT": "2121"
+      }
+    }
+  }
+}

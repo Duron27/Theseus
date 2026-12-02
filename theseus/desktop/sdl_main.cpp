@@ -79,6 +79,7 @@ bgfx::ShaderHandle theseus_bgfx_load_shader(const char* name)
 #include "imgui_impl_bgfx.h"
 #include "imfilebrowser.h"
 #include "embedded_assets.h"
+#include "xbox_embed.h"
 
 // stb_image for Title Maker icon preview (implementation compiled here)
 #define STB_IMAGE_IMPLEMENTATION
@@ -389,7 +390,11 @@ void Plat_GetDrawableSize(int* w, int* h)
     if (w) *w = 0;
     if (h) *h = 0;
     if (!g_pSDLWindow) return;
+#if SDL_VERSION_ATLEAST(2, 26, 0)
     SDL_GetWindowSizeInPixels(g_pSDLWindow, w, h);
+#else
+    SDL_GetWindowSize(g_pSDLWindow, w, h);
+#endif
 }
 
 void Plat_GetWindowSize(int* w, int* h)
@@ -699,7 +704,11 @@ static void PreSwapOverlays() {
 }
 
 // g_inspectorOpen is now in inspector.cpp; inspector renders as floating ImGui panel
+#ifdef THESEUS_HOST_PS4
+int  g_msaaSamples = 0;       // PS4 vulkan-ps4: disable MSAA by default
+#else
 int  g_msaaSamples = 4;       // 0=off, 2/4/8x MSAA (default 4x)
+#endif
 bool g_msaaChangeRequested = false;
 // 0=adaptive (-1, fall back to 1), 1=on (1), 2=off (0). Default adaptive.
 int  g_vsyncMode = 0;
@@ -741,12 +750,14 @@ bool g_displayChangeRequested = false;
 static uint32_t BgfxResetFlags() {
     uint32_t flags = 0;
     if (g_vsyncMode != 2) flags |= BGFX_RESET_VSYNC;
+#ifndef THESEUS_HOST_PS4
     switch (g_msaaSamples) {
         case 2:  flags |= BGFX_RESET_MSAA_X2;  break;
         case 4:  flags |= BGFX_RESET_MSAA_X4;  break;
         case 8:  flags |= BGFX_RESET_MSAA_X8;  break;
         case 16: flags |= BGFX_RESET_MSAA_X16; break;
     }
+#endif
     return flags;
 }
 
@@ -777,6 +788,9 @@ static void BgfxApplyReset() {
 // Pushes g_windowResolution + g_windowMode at the SDL window. Mode change
 // drops fullscreen first (if set), resizes, then re-applies the new mode.
 void ApplyDisplayMode() {
+#ifdef THESEUS_HOST_PS4
+    return;
+#endif
     if (!g_pSDLWindow) return;
 
     SDL_SetWindowFullscreen(g_pSDLWindow, 0);
@@ -970,7 +984,15 @@ int g_mediaPlaybackExited = 0;
 
 // Preloader UI and XIP extraction are now in preloader.cpp
 
+#ifdef __ORBIS__
+#include <orbis/libkernel.h>
+#define PS4_STEP(s) sceKernelDebugOutText(0, "[Theseus] " s "\n")
+#else
+#define PS4_STEP(s) ((void)0)
+#endif
+
 int main(int argc, char* argv[]) {
+    PS4_STEP("main");
     // --console: this process only watches over the real one. No log, no SDL, no window.
     {
         int code = 0;
@@ -986,6 +1008,7 @@ int main(int argc, char* argv[]) {
         Host_ConsoleOrLog(logPath);
     }
     Host_BoostProcess();
+    PS4_STEP("log set up");
 
 
     // Change working directory to the executable's directory so that
@@ -994,6 +1017,7 @@ int main(int argc, char* argv[]) {
 
     // Before anything reads a config.
     AppPaths_Init();
+    PS4_STEP("paths");
 
     // This fixes compilation so it works for both GCC and clang
 #if defined(__SANITIZE_ADDRESS__)
@@ -1012,6 +1036,12 @@ int main(int argc, char* argv[]) {
 
 #undef ASAN_ACTIVE // Clean up
 
+    // A game picked last run (hosts without a second process: the PS4) runs
+    // here instead of the dashboard; the app relaunches when it ends.
+    PS4_STEP("crash handler");
+    if (XboxEmbed_RunPending()) return 0;
+    PS4_STEP("no game pending");
+
     // Which roots we actually resolved, and whether the shipped-only shader
     // tree survived the install. A missing one is a black screen with no
     // other symptom, so say so here rather than 200 lines later.
@@ -1028,37 +1058,58 @@ int main(int argc, char* argv[]) {
     // Buttons by where they sit, not what's printed on them: the bottom one
     // is A on every pad, and the guide draws each pad's own labels.
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+#ifdef THESEUS_HOST_PS4
+    // PS4 renders directly via bgfx -> vulkan-ps4 -> GnmVideoOut; use SDL's
+    // dummy video driver so PacBrew SDL2 does not load Piglet/EGL or contend
+    // for VideoOut, while PS4 audio (PS4AUD) and DualShock 4 (libScePad, which
+    // also calls PS4_LoadModules & hides the splash screen) still run natively.
+    setenv("SDL_VIDEODRIVER", "dummy", 1);
+    SDL_SetHint("SDL_VIDEODRIVER", "dummy");
+#endif
 
     // Initialize SDL
+    PS4_STEP("SDL_Init");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) < 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
 
     // Load before window create so g_msaaSamples is honored at boot.
+    PS4_STEP("settings");
     LoadDesktopSettings();
     // Materialize the ini on first run / after adding new keys.
     SaveDesktopSettings();
     extern void Playlist_LoadAll();
+    PS4_STEP("playlists");
     Playlist_LoadAll();
+    PS4_STEP("mediadb");
     MediaDB_LoadCache();
     extern void Plex_StartSync();
+    PS4_STEP("plex");
     Plex_StartSync();
     extern void Jellyfin_StartSync();
+    PS4_STEP("jellyfin");
     Jellyfin_StartSync();
     // If signed into xCloud, fold the account's games + consoles into the
     // games grid (injected live, never written to games.ini).
     extern void XcloudVGames_Sync();
+    PS4_STEP("xcloud");
     XcloudVGames_Sync();
 
     // Plain window: bgfx attaches its own backend layer (CAMetalLayer on
     // macOS, Vulkan/D3D11 elsewhere), so no GL drawable flag.
     Uint32 windowFlags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#ifdef THESEUS_HOST_PS4
+    int createW = 1920, createH = 1080;
+#else
+    int createW = 1280, createH = 720;
+#endif
 
+    PS4_STEP("window");
     g_pSDLWindow = SDL_CreateWindow(
         "UIX Desktop - Preview",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        1280, 720,
+        createW, createH,
         windowFlags
     );
 
@@ -1118,8 +1169,15 @@ int main(int argc, char* argv[]) {
                 case 3: bgfxInit.type = bgfx::RendererType::OpenGL;     break;
                 case 4: bgfxInit.type = bgfx::RendererType::Metal;      break;
                 case 5: bgfxInit.type = bgfx::RendererType::OpenGLES;   break;
-                default: bgfxInit.type = bgfx::RendererType::Count;     break;
+                default:
+#ifdef THESEUS_HOST_PS4
+                    bgfxInit.type = bgfx::RendererType::Vulkan;
+#else
+                    bgfxInit.type = bgfx::RendererType::Count;
+#endif
+                    break;
             }
+    PS4_STEP("bgfx::init");
             if (!bgfx::init(bgfxInit)) {
                 fprintf(stderr, "[Render] bgfx::init failed\n");
             } else {
@@ -1226,6 +1284,7 @@ int main(int argc, char* argv[]) {
 
     // Initialize Dear ImGui
     IMGUI_CHECKVERSION();
+    PS4_STEP("imgui");
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -1354,6 +1413,9 @@ int main(int argc, char* argv[]) {
     if (g_pSDLWindow) ApplyDisplayMode();
     // Console mode goes straight in. Only the very first run still gets the Welcome.
     if (Console_Active() && !cliMode) g_startupMode = 1;
+#ifdef THESEUS_HOST_PS4
+    if (!cliMode) g_startupMode = 1;
+#endif
     if (cliUiScale > 0.0f) {
         ImGui::GetIO().FontGlobalScale = cliUiScale;
         fprintf(stderr, "[ui] FontGlobalScale = %.2f\n", cliUiScale);
@@ -1381,13 +1443,14 @@ int main(int argc, char* argv[]) {
             AppPath("Configs/xbox_boot.mp4"));
     }
 
+    PS4_STEP("InitApp");
     // Initialize app globals
     g_dwMainThreadId = GetCurrentThreadId();
     g_dwStartTick = g_dwFrameTick = GetTickCount();
     g_now = 0.0;
 
     if (!InitApp()) {
-        fprintf(stderr, "InitApp() failed!\n");
+        Trace("InitApp() failed!\n");
         CleanupApp();
         extern void ImGui_ImplBgfx_Shutdown();
         ImGui_ImplBgfx_Shutdown();
@@ -1757,11 +1820,11 @@ int main(int argc, char* argv[]) {
                 if (Pads_Button(SDL_CONTROLLER_BUTTON_A) || Pads_Button(SDL_CONTROLLER_BUTTON_B) ||
                     Pads_Button(SDL_CONTROLLER_BUTTON_START)) leave = true;
                 if (leave) { g_xcloudFullscreen = false; g_xcloudClosed = false; }
-            } else if (SDL_GameController* gc = Pads_Active()) {
-                // Streaming: the controller belongs to the game. SDL already
+            } else if (int pad = Pads_ActiveIndex(); pad >= 0) {
+                // Streaming: the controller belongs to the game. Pads already
                 // normalizes any pad to the Xbox layout.
-                auto btn = [gc](SDL_GameControllerButton x){ return SDL_GameControllerGetButton(gc, x) != 0; };
-                auto ax  = [gc](SDL_GameControllerAxis x){ return SDL_GameControllerGetAxis(gc, x) / 32767.0f; };
+                auto btn = [pad](SDL_GameControllerButton x){ return Pads_PadButton(pad, x); };
+                auto ax  = [pad](SDL_GameControllerAxis x){ return Pads_PadAxis(pad, x) / 32767.0f; };
                 XcloudGamepad gp{};
                 gp.a = btn(SDL_CONTROLLER_BUTTON_A);            gp.b = btn(SDL_CONTROLLER_BUTTON_B);
                 gp.x = btn(SDL_CONTROLLER_BUTTON_X);            gp.y = btn(SDL_CONTROLLER_BUTTON_Y);
@@ -1879,9 +1942,8 @@ int main(int argc, char* argv[]) {
             bool kbXY = keys[SDL_SCANCODE_X] && keys[SDL_SCANCODE_Y];
             bool padXY = false;
             for (int i = 0; i < Pads_Count(); i++) {
-                SDL_GameController* gc = Pads_Get(i);
-                if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_X) &&
-                    SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_Y)) padXY = true;
+                if (Pads_PadButton(i, SDL_CONTROLLER_BUTTON_X) &&
+                    Pads_PadButton(i, SDL_CONTROLLER_BUTTON_Y)) padXY = true;
             }
             static bool s_prevXY = false;
             bool xy = kbXY || padXY;

@@ -427,6 +427,20 @@ void* FindObjectInXIP(const TCHAR* szURL, const TCHAR* szFilename, int nType)
 		if (pObject != NULL)
 			return pObject;
 	}
+#ifdef __ORBIS__
+	{
+		static int s_logged;
+		if (s_logged++ < 10)
+		{
+			TRACE(_T("\001XIP miss: %s (type %d, file %s)\n"), szPath, nType, szFilename ? szFilename : "-");
+			for (int i = 0; i < c_nXipFileCount; i++)
+				TRACE(_T("\001  xip[%d] %s dir=%s loaded=%d locked=%d\n"), i,
+					c_rgXipFile[i]->m_fileName ? c_rgXipFile[i]->m_fileName : "?",
+					c_rgXipFile[i]->m_dirPath ? c_rgXipFile[i]->m_dirPath : "?",
+					(int)c_rgXipFile[i]->m_loaded, (int)c_rgXipFile[i]->m_locked);
+		}
+	}
+#endif
 	return NULL;
 }
 
@@ -870,6 +884,25 @@ int CXipFile::Find(const char* szURL)
 
 	const FILENAME* pHit = (const FILENAME*)bsearch(&key, m_directory, m_header.m_nameCount,
 		sizeof(FILENAME), XipCompareName);
+#ifndef _XBOX
+	// The table is sorted by the Xbox's _stricmp. A libc whose strcasecmp
+	// orders some characters differently makes bsearch miss names that are
+	// there, so confirm a miss with a linear scan.
+	if (pHit == NULL)
+	{
+		for (int i = 0; i < (int)m_header.m_nameCount; i++)
+		{
+			if (_stricmp(key.m_name, m_names + m_directory[i].m_nameOffset) == 0)
+			{
+				static int s_warned;
+				if (s_warned++ < 20)
+					TRACE(_T("\001XIP: bsearch missed %s in %s (table order differs from this libc's _stricmp)\n"),
+						key.m_name, m_fileName);
+				return m_directory[i].m_fileDataIndex;
+			}
+		}
+	}
+#endif
 	return pHit != NULL ? pHit->m_fileDataIndex : -1;
 }
 

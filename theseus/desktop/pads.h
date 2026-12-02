@@ -22,6 +22,13 @@ SDL_GameControllerButton Pads_Map(SDL_GameControllerButton button);
 extern bool g_padSwapConfirm;   // desktop.ini SwapConfirm: right face button confirms
 Sint16 Pads_Axis(SDL_GameControllerAxis axis);
 
+// One pad's own button or axis (0 <= i < Pads_Count()), for things that need
+// a particular pad, like a combo held on one pad. Use these rather than SDL's
+// controller calls: on some platforms the state doesn't come from SDL.
+bool   Pads_PadButton(int i, SDL_GameControllerButton button);
+Sint16 Pads_PadAxis(int i, SDL_GameControllerAxis axis);
+int    Pads_ActiveIndex();   // the pad pressed last, -1 with none
+
 // Which labels the buttons get, in ui_overlay's UI_PAD_* order: the
 // active pad's own, unless ButtonStyle picks one.
 enum { PAD_STYLE_XBOX, PAD_STYLE_PLAYSTATION, PAD_STYLE_NINTENDO };

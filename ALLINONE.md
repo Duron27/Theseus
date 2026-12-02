@@ -94,6 +94,21 @@ The output is `out/dist/xbox360/xeloader.xex`. The build:
 That toolchain file still takes its console libraries from an openmw-xenon
 checkout with them built (`OPENMW_XENON`).
 
+### PlayStation 4: `-DTARGET_PS4=ON`
+
+The output goes to `out/dist/ps4`:
+- `out/dist/ps4/xbeloader/eboot.bin` and `out/dist/ps4/xbeloader.pkg`
+- `out/dist/ps4/theseus/eboot.bin` (with `Configs/`, `Data/`, `Library/`) and `out/dist/ps4/theseus.pkg`
+
+Everything required is downloaded and built automatically into `CROSS_DIR` (`~/cross`) unless already present:
+- **OpenOrbis PS4 Toolchain** (`OpenOrbis/OpenOrbis-PS4-Toolchain` v0.5.4 Linux release) into `OO_PS4_TOOLCHAIN` (defaults to `$ENV{OO_PS4_TOOLCHAIN}` if set, otherwise `~/cross/openorbis`).
+- **PacBrew PS4 OpenOrbis portlibs** (`SDL2`, `SDL2_mixer`, `libmpv`, `ffmpeg`, `libopus`, `libcurl`, `mbedtls`, etc.) into `PS4_PORTLIBS` (`~/cross/ps4-portlibs`) without requiring root or Arch `pacman`.
+- **PS4 Vulkan 1.0 stack** (`PS4-OpenGNM/vulkan-ps4`, `PS4-OpenGNM/opengnm`, `PS4-OpenGNM/opengnm-psbc`, `KhronosGroup/Vulkan-Headers`, `KhronosGroup/SPIRV-Headers`) and cross-built **glslang** into `PS4_VULKAN_DIR` (`~/cross/vulkan-ps4`).
+- **bgfx / bx / bimg** cross-compiled for PS4 with its Vulkan renderer wired to `vulkan-ps4` (keeping the submodules clean).
+
+Requirements:
+- clang, clang++, lld (`ld.lld`), llvm (`llvm-ar`, `llvm-ranlib`), ninja, curl, python3, `python3-mako`
+
 ## Linux requirements
 
 - **Build tools:** cmake 3.20+, git, make, a C/C++17 compiler, pkg-config.

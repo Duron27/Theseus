@@ -742,8 +742,10 @@ double DashAudio_GetMusicPosition(void)
     if (!s_music) return 0.0;
 
     // Try SDL_mixer 2.6+ API first
+#if SDL_MIXER_VERSION_ATLEAST(2, 6, 0)
     double pos = Mix_GetMusicPosition(s_music);
     if (pos >= 0.0) return pos;
+#endif
 
     // Fallback: tick-based tracking
     if (s_musicPaused)
@@ -756,8 +758,12 @@ double DashAudio_GetMusicPosition(void)
 double DashAudio_GetMusicDuration(void)
 {
     if (!s_music) return 0.0;
+#if SDL_MIXER_VERSION_ATLEAST(2, 6, 0)
     double d = Mix_MusicDuration(s_music);
     return (d < 0.0) ? 0.0 : d;
+#else
+    return 0.0;
+#endif
 }
 
 // ---------------------------------------------------------------------------

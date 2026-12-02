@@ -900,6 +900,7 @@ DESKTOP_SRCS_PLATFORM = \
 	$(THESEUS_SRC)/desktop/esde_vgames.cpp \
 	$(THESEUS_SRC)/desktop/xbox_vgames.cpp \
 	$(THESEUS_SRC)/desktop/xbox_host.cpp \
+	$(THESEUS_SRC)/desktop/xbox_embed.cpp \
 	$(THESEUS_SRC)/desktop/icon_compress.cpp \
 	$(THESEUS_SRC)/desktop/exe_icon.cpp \
 	$(THESEUS_SRC)/desktop/xdg_apps.cpp \
@@ -1639,3 +1640,183 @@ $(LINUX_ARM64_DIR)/%.o: $(THESEUS_SRC)/%.cpp
 
 desktop-linux-arm64-clean: projectm-linux-arm64-clean
 	rm -rf $(LINUX_ARM64_DIR)
+
+# ============================================================
+# PlayStation 4 cross-compile (OpenOrbis + PS4-OpenGNM/vulkan-ps4)
+# ============================================================
+PS4_DIR             = $(BUILDS_ROOT)/desktop-ps4
+PS4_ELF             = $(PS4_DIR)/theseus.elf
+PS4_TARGET          = $(PS4_DIR)/eboot.bin
+PS4_CXX             ?= clang++
+OO_PS4_TOOLCHAIN    ?= $(HOME)/cross/openorbis
+PS4_PORTLIBS        ?= $(HOME)/cross/ps4-portlibs
+PS4_VULKAN_DIR      ?= $(HOME)/cross/vulkan-ps4
+PS4_BGFX_BUILD_DIR  := $(THESEUS_SRC)/third-party/bgfx/.build/ps4_orbis/bin
+
+PS4_CFLAGS = \
+	--target=x86_64-pc-freebsd12-elf \
+	-march=btver2 \
+	-std=c++17 \
+	$(if $(DEBUG),-g -O0,-O2 -DNDEBUG) \
+	-MMD -MP \
+	-fPIC -funwind-tables \
+	-fpermissive \
+	-fms-extensions \
+	-DORBIS -D__ORBIS__ -D__PS4__ -DPS4 -D__OPENORBIS__ \
+	-include $(THESEUS_SRC)/desktop/orbis_stat_fix.h \
+	-D__BSD_VISIBLE -D_BSD_SOURCE -DSOL_IP=0 \
+	-DUIX_CDAUDIO=1 \
+	-DTHESEUS_USE_BGFX=1 \
+	-DBGFX_PLATFORM_SUPPORTS_PSSL=0 \
+	-DBGFX_PLATFORM_SUPPORTS_SPIRV=1 \
+	-isysroot $(OO_PS4_TOOLCHAIN) \
+	-stdlib=libc++ \
+	-isystem $(OO_PS4_TOOLCHAIN)/include/c++/v1 \
+	-isystem $(OO_PS4_TOOLCHAIN)/include \
+	-isystem $(OO_PS4_TOOLCHAIN)/include/orbis \
+	-I$(PS4_PORTLIBS)/include \
+	-I$(PS4_PORTLIBS)/include/SDL2 \
+	-I$(PS4_PORTLIBS)/include/opus \
+	-I$(THESEUS_SRC)/desktop \
+	-I$(THESEUS_SRC)/desktop/imgui \
+	-I$(THESEUS_SRC)/shared \
+	-I$(THESEUS_SRC)/engine \
+	-I$(THESEUS_SRC)/render \
+	-I$(THESEUS_SRC)/third-party/bgfx/include \
+	-I$(THESEUS_SRC)/third-party/bx/include \
+	-I$(THESEUS_SRC)/third-party/bimg/include \
+	-Wno-writable-strings \
+	-Wno-deprecated-declarations \
+	-Wno-reorder-ctor \
+	-Wno-unused-value \
+	-Wno-switch \
+	-Wno-pointer-to-int-cast \
+	-Wno-int-to-pointer-cast \
+	-Wno-void-pointer-to-int-cast \
+	-Wno-tautological-compare \
+	-Wno-parentheses \
+	-Wno-narrowing \
+	-Wno-dangling-else \
+	-Wno-format \
+	-Wno-microsoft-exception-spec \
+	-Wno-microsoft \
+	-Wno-null-conversion \
+	-Wno-c++11-narrowing
+
+PS4_LDFLAGS = \
+	--target=x86_64-pc-freebsd12-elf \
+	-fuse-ld=lld -nostdlib \
+	-Wl,-melf_x86_64 -Wl,-pie \
+	-Wl,--script=$(OO_PS4_TOOLCHAIN)/link.x \
+	-Wl,--eh-frame-hdr \
+	-Wl,-z,max-page-size=0x4000 \
+	-Wl,--gc-sections \
+	-Wl,--dynamic-linker,/libexec/ld-elf.so.1 \
+	-L$(PS4_PORTLIBS)/lib \
+	-L$(OO_PS4_TOOLCHAIN)/lib \
+	$(PS4_DIR)/desktop/ps4_crt1.o
+
+# xbeloader linked in, so Xbox games run inside the app (desktop/xbox_embed.cpp):
+# PS4_XBELOADER_DIR is xbeloader's PS4 build directory (target xbeloader_embed).
+PS4_XBELOADER_DIR   ?=
+ifneq ($(PS4_XBELOADER_DIR),)
+PS4_CFLAGS += -DTHESEUS_XBELOADER_EMBED=1
+PS4_XBE_RECOMP = $(PS4_XBELOADER_DIR)/xboxrecomp/src
+PS4_XBE_LIBS = \
+	$(PS4_XBELOADER_DIR)/libxbeloader_embed.a \
+	$(PS4_XBELOADER_DIR)/libxb_interp_core.a \
+	$(PS4_XBE_RECOMP)/kernel/libxbox_kernel.a \
+	$(PS4_XBE_RECOMP)/audio/libxbox_dsound.a \
+	$(PS4_XBE_RECOMP)/usb/libxbox_usb.a \
+	$(PS4_XBE_RECOMP)/net/libxbox_net.a \
+	$(PS4_XBE_RECOMP)/apu/libxbox_apu.a \
+	$(PS4_XBE_RECOMP)/video/libxbox_video.a \
+	$(PS4_XBE_RECOMP)/input/libxbox_input.a \
+	$(PS4_XBE_RECOMP)/input/mapping/libxbox_input_map.a \
+	$(PS4_XBE_RECOMP)/nv2a/libxbox_nv2a.a \
+	$(PS4_XBE_RECOMP)/platform/libplatform.a \
+	$(PS4_XBE_RECOMP)/platform/librecomp_exit_hook.a \
+	$(PS4_XBE_RECOMP)/platform/libhost_time.a \
+	$(PS4_XBE_RECOMP)/vulkan/libxbox_nv2a_vk.a \
+	$(PS4_VULKAN_DIR)/glslang-ps4/lib/libglslang.a \
+	$(PS4_VULKAN_DIR)/glslang-ps4/lib/libglslang-default-resource-limits.a
+endif
+
+PS4_LIBS = \
+	-Wl,--start-group \
+	$(PS4_XBE_LIBS) \
+	$(PS4_BGFX_BUILD_DIR)/libbgfxRelease.a \
+	$(PS4_BGFX_BUILD_DIR)/libbxRelease.a \
+	$(PS4_BGFX_BUILD_DIR)/libbimgRelease.a \
+	-Wl,--whole-archive \
+	$(PS4_VULKAN_DIR)/vulkan-ps4/libvulkan_ps4.a \
+	$(PS4_VULKAN_DIR)/opengnm/libopengnm.a \
+	-Wl,--no-whole-archive \
+	$(PS4_VULKAN_DIR)/opengnm-psbc/libpsbc.orbis.a \
+	$(PS4_VULKAN_DIR)/vulkan-ps4/src/mesa_stubs.orbis.o \
+	-lSDL2_mixer -lSDL2 \
+	-lmpv \
+	-lavfilter -lavformat -lavcodec -lswscale -lswresample -lavutil \
+	-lass -lfribidi -lfreetype -lpng16 -lbz2 \
+	-lopusfile -lopus -lFLAC -lvorbisfile -lvorbis -logg -lmodplug -lmpg123 -lsamplerate \
+	-lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz \
+	-lSceGnmDriver -lSceVideoOut \
+	-lSceSystemService -lSceSysUtil -lSceSysmodule -lSceUserService \
+	-lSceAudioOut -lScePad -lScePigletv2VSH -lSceNet \
+	-lc++ -lc++abi -lunwind -lc -lm -lkernel -lSceLibcInternal -lclang_rt.builtins-x86_64 \
+	-Wl,--end-group \
+	$(OO_PS4_TOOLCHAIN)/lib/crtn.o
+
+PS4_ALL_SRCS = $(DESKTOP_ALL_SRCS)
+PS4_OBJS = $(patsubst $(THESEUS_SRC)/%.cpp,$(PS4_DIR)/%.o,$(PS4_ALL_SRCS))
+PS4_DEPS = $(PS4_OBJS:.o=.d)
+-include $(PS4_DEPS)
+
+.PHONY: desktop-ps4 desktop-ps4-clean
+
+desktop-ps4: $(PS4_TARGET)
+	@echo "=== ps4 cross-compile complete: $(PS4_TARGET) ==="
+
+# Relink when the GPU stack is rebuilt, not only when Theseus objects change.
+PS4_LINK_DEPS = \
+	$(PS4_XBE_LIBS) \
+	$(PS4_VULKAN_DIR)/vulkan-ps4/libvulkan_ps4.a \
+	$(PS4_VULKAN_DIR)/opengnm/libopengnm.a \
+	$(PS4_VULKAN_DIR)/opengnm-psbc/libpsbc.orbis.a \
+	$(PS4_VULKAN_DIR)/vulkan-ps4/src/mesa_stubs.orbis.o
+
+# The start object: OpenOrbis's crt1.o, plus a flexible memory request
+# (desktop/ps4_crt1.c). Takes crt1.o's place in PS4_LDFLAGS.
+PS4_CRT_OBJ = $(PS4_DIR)/desktop/ps4_crt1.o
+PS4_CC ?= clang
+$(PS4_CRT_OBJ): $(THESEUS_SRC)/desktop/ps4_crt1.c
+	@mkdir -p $(dir $@)
+	$(PS4_CC) --target=x86_64-pc-freebsd12-elf -march=btver2 -O2 -fPIC -funwind-tables \
+		-D__ORBIS__ -DORBIS -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include \
+		-w -c -o $@ $<
+
+$(PS4_ELF): $(PS4_CRT_OBJ) $(PS4_OBJS) $(PS4_LINK_DEPS)
+	@mkdir -p $(PS4_DIR)
+	$(PS4_CXX) $(PS4_LDFLAGS) -o $@ $(PS4_OBJS) $(PS4_LIBS)
+
+$(PS4_TARGET): $(PS4_ELF)
+	OO_PS4_TOOLCHAIN="$(OO_PS4_TOOLCHAIN)" \
+		"$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself" \
+		-in=$(PS4_ELF) -out=$(PS4_DIR)/theseus.oelf -eboot=$(PS4_TARGET) \
+		--paid 0x3800000000000011
+	@for D in Configs Data Library; do \
+		if command -v rsync >/dev/null 2>&1; then \
+			rsync -a --delete $(THESEUS_SRC)/../$$D/ $(PS4_DIR)/$$D/; \
+		else \
+			rm -rf $(PS4_DIR)/$$D && mkdir -p $(PS4_DIR)/$$D && \
+			cp -R $(THESEUS_SRC)/../$$D/. $(PS4_DIR)/$$D/; \
+		fi; \
+	done
+	@echo "    (synced Configs/Data/Library -> $(PS4_DIR))"
+
+$(PS4_DIR)/%.o: $(THESEUS_SRC)/%.cpp
+	@mkdir -p $(dir $@)
+	$(PS4_CXX) $(PS4_CFLAGS) -c -o $@ $<
+
+desktop-ps4-clean:
+	rm -rf $(PS4_DIR)

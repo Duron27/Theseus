@@ -20,6 +20,7 @@
 // onto it from inside the emulator -- a homebrew store download -- appears
 // under its category within a poll.
 
+#include "xbox_embed.h"
 #include "xbox_vgames.h"
 #include "virtual_games.h"
 #include "app_paths.h"
@@ -186,7 +187,12 @@ const char* XboxVGames_Root()
 		snprintf(buf, sizeof(buf), "%s", ResolveShare(s_xboxRootDir).c_str());
 		return buf;
 	}
+#ifdef __ORBIS__
+	// The app's own folder (/app0) is read-only there.
+	snprintf(buf, sizeof(buf), "%s", Plat_UserDataDir());
+#else
 	snprintf(buf, sizeof(buf), "%s", Plat_ExeDir());
+#endif
 	return buf;
 }
 
@@ -227,6 +233,9 @@ static long long MTime(const char* p)
 // exists: nothing is listed, since nothing could launch.
 static std::string LoaderPath()
 {
+	// xbeloader linked into this app (xbox_embed.cpp): launches never name a
+	// program, so any non-empty name will do.
+	if (XboxEmbed_Available()) return "xbeloader";
 	if (s_xbeLoaderPath[0]) return IsFile(s_xbeLoaderPath) ? s_xbeLoaderPath : "";
 	std::string p = std::string(Plat_ExeDir()) + "/xbeloader";
 	return IsFile(p.c_str()) ? p : "";

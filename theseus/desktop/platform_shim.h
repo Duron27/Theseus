@@ -595,7 +595,16 @@ inline DWORD GetTickCount() { return (DWORD)SDL_GetTicks(); }
 inline void Sleep(DWORD ms) { SDL_Delay(ms); }
 
 // Debug output
+#ifdef __ORBIS__
+// stderr never reaches the PS4's kernel log; Trace does (and keeps a file).
+#ifdef __cplusplus
+extern "C"
+#endif
+void Trace(const char* szMsg, ...);
+inline void OutputDebugStringA(const char* s) { Trace("%s", s); }
+#else
 inline void OutputDebugStringA(const char* s) { fprintf(stderr, "%s", s); }
+#endif
 #define OutputDebugString OutputDebugStringA
 
 // -------------------------------------------------------

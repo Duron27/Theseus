@@ -12,6 +12,8 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/mman.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,6 +36,9 @@
 #else
 #include <ucontext.h>
 #endif
+#ifdef __ORBIS__
+#include <orbis/libkernel.h>
+#endif
 #if defined(__APPLE__) || defined(__GLIBC__)
 #include <execinfo.h>
 #define HAS_BACKTRACE 1
@@ -52,7 +57,11 @@ static void* TeeThread(void* arg) {
 	int in = (int)(intptr_t)arg;
 	char buf[4096];
 	ssize_t n;
-	while ((n = read(in, buf, sizeof(buf))) > 0) {
+	while ((n = read(in, buf, sizeof(buf) - 1)) > 0) {
+#ifdef __ORBIS__
+		buf[n] = '\0';
+		sceKernelDebugOutText(0, buf);
+#endif
 		if (s_termFd >= 0) (void)!write(s_termFd, buf, (size_t)n);
 		if (s_logFd >= 0)  (void)!write(s_logFd, buf, (size_t)n);
 	}
@@ -119,10 +128,46 @@ void Host_ConsoleOrLog(const char* logPath) {
 	}
 
 	s_logFd = open(logPath, O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : O_TRUNC), 0644);
+#ifndef __ORBIS__
 	if (s_logFd < 0) return;
+#else
+	if (s_logFd < 0) {
+		char msg[512];
+		snprintf(msg, sizeof(msg), "[PS4] open(%s) failed: errno=%d\n", logPath, errno);
+		sceKernelDebugOutText(0, msg);
+	}
+#endif
 	snprintf(s_logPath, sizeof(s_logPath), "%s", logPath);
+#ifdef __ORBIS__
+	// PS4: stdout/stderr go straight to the log file. fds 1 and 2 can't be
+	// replaced here (dup2 is refused), and writing to the console device
+	// behind them can block for good when its reader stalls -- startup hung
+	// in whichever thread printed first. So the stdio streams themselves are
+	// pointed at the log; they sit in RELRO, made writable just for the swap.
+	if (s_logFd >= 0) {
+		FILE* lf = fdopen(dup(s_logFd), "a");
+		uintptr_t a = (uintptr_t)&stdout, b = (uintptr_t)&stderr;
+		uintptr_t pg = (a < b ? a : b) & ~(uintptr_t)0x3FFF;
+		size_t span = (a > b ? a : b) + sizeof(FILE*) - pg;
+		if (lf && mprotect((void*)pg, span, PROT_READ | PROT_WRITE) == 0) {
+			fflush(stdout);
+			fflush(stderr);
+			*(FILE**)&stdout = lf;
+			*(FILE**)&stderr = lf;
+			mprotect((void*)pg, span, PROT_READ);
+			setvbuf(lf, NULL, _IOLBF, 0);
+		} else {
+			char msg[160];
+			snprintf(msg, sizeof(msg), "[PS4] can't point stdio at the log (errno %d)\n", errno);
+			sceKernelDebugOutText(0, msg);
+		}
+	}
+	return;
+#endif
 	int p[2];
-	if (pipe(p) != 0) return;
+	if (pipe(p) != 0) {
+		return;
+	}
 
 	fflush(stdout);
 	fflush(stderr);
@@ -444,6 +489,9 @@ void Host_InstallCrashHandler(const char* userDataDir, const char* shippedDir) {
 			fcntl(s_probe[i], F_SETFD, FD_CLOEXEC);
 		}
 
+#ifdef __ORBIS__
+	TrimCrashReports();
+#else
 	// Room to run after a stack overflow.
 	stack_t ss = {};
 	ss.ss_sp = s_altStack;
@@ -465,12 +513,20 @@ void Host_InstallCrashHandler(const char* userDataDir, const char* shippedDir) {
 	for (int sig : kCrashSignals) sigaction(sig, &sa, NULL);
 
 	TrimCrashReports();
+#endif
 }
 
 bool Host_NativeWindow(SDL_Window* window, void** nwh, void** ndt, bool* wayland) {
 	*nwh = NULL;
 	*ndt = NULL;
 	*wayland = false;
+#ifdef __ORBIS__
+	// PlayStation 4 (vulkan-ps4): swapchain presents via GnmVideoOut directly.
+	// Return a non-null sentinel so bgfx does not enter headless mode.
+	(void)window;
+	*nwh = (void*)(uintptr_t)1;
+	return true;
+#else
 	SDL_SysWMinfo wmi;
 	SDL_VERSION(&wmi.version);
 	if (!SDL_GetWindowWMInfo(window, &wmi)) {
@@ -493,6 +549,7 @@ bool Host_NativeWindow(SDL_Window* window, void** nwh, void** ndt, bool* wayland
 	}
 #endif
 	return true;
+#endif
 }
 
 bool Host_WindowOccluded(SDL_Window* window) {
@@ -639,6 +696,9 @@ bool Host_ExePath(char* out, size_t outSize) {
 #ifdef __APPLE__
 	uint32_t sz = (uint32_t)outSize;
 	return _NSGetExecutablePath(out, &sz) == 0;
+#elif defined(__ORBIS__)
+	snprintf(out, outSize, "/app0/eboot.bin");
+	return true;
 #else
 	ssize_t len = readlink("/proc/self/exe", out, outSize - 1);
 	if (len <= 0) return false;
@@ -915,6 +975,8 @@ static const char* const* SettingsCommand() {
 bool Host_HasSystemSettings() {
 #ifdef __APPLE__
 	return true;
+#elif defined(__ORBIS__)
+	return false;
 #else
 	return SettingsCommand() != NULL;
 #endif
@@ -937,8 +999,12 @@ bool Host_OpenSystemSettings() {
 }
 
 bool Host_StartAtLogin() {
+#ifdef __ORBIS__
+	return false;
+#else
 	struct stat st;
 	return stat(LoginEntryPath().c_str(), &st) == 0;
+#endif
 }
 
 bool Host_SetStartAtLogin(bool on) {
@@ -974,6 +1040,8 @@ int Host_CdReadToc(int*, int, bool*) { return -1; }
 const char* Host_Name() {
 #ifdef __APPLE__
 	return "macOS";
+#elif defined(__ORBIS__)
+	return "PS4";
 #else
 	return "Linux";
 #endif
@@ -988,6 +1056,18 @@ const char* Host_DefaultShaderDir() {
 }
 
 void Host_UserDataDir(char* out, size_t outSize) {
+#ifdef __ORBIS__
+	// World-writable, so games and settings can be managed over FTP (the
+	// FTP server runs as another user).
+	if (mkdir("/data/theseus", 0777) == 0 || errno == EEXIST) {
+		chmod("/data/theseus", 0777);
+		snprintf(out, outSize, "/data/theseus");
+		return;
+	}
+	mkdir("/tmp/theseus", 0755);
+	snprintf(out, outSize, "/tmp/theseus");
+	return;
+#else
 	const char* home = getenv("HOME");
 	if (!home) home = "";
 #ifdef __APPLE__
@@ -998,6 +1078,7 @@ void Host_UserDataDir(char* out, size_t outSize) {
 		snprintf(out, outSize, "%s/theseus", xdg);
 	else
 		snprintf(out, outSize, "%s/.local/share/theseus", home);
+#endif
 #endif
 }
 

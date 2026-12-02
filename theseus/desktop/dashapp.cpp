@@ -733,7 +733,10 @@ bool InitApp()
 	DiscDrive_Init();
 
 	if (!InitD3D())
+	{
+		Trace("InitApp: InitD3D failed\n");
 		return false;
+	}
 	InitAudio();
 	LoadXIP("Q:\\Xips\\default.xip", true);
 

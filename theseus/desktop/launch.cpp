@@ -16,6 +16,7 @@
 #include "virtual_games.h"
 #include "xbox_vgames.h"
 #include "xbox_host.h"
+#include "xbox_embed.h"
 #include "stb_image.h"
 #include "path_template.h"
 #include "launchers/launcher.h"
@@ -329,7 +330,9 @@ static void SessionEnd()
 	VGames_AddPlayTime(s_session.launch, (long long)played);
 	if (g_returnAfterGame && g_pSDLWindow) {
 		// Windows won't let a background app come forward without this.
+#ifdef SDL_HINT_FORCE_RAISEWINDOW
 		SDL_SetHint(SDL_HINT_FORCE_RAISEWINDOW, "1");
+#endif
 		SDL_RestoreWindow(g_pSDLWindow);
 		SDL_RaiseWindow(g_pSDLWindow);
 	}
@@ -407,6 +410,12 @@ static void SpawnLaunchSpec(const char* spec, const LaunchOpts* opts)
 	// An xbeloader game draws into this window instead of opening its own.
 	bool ours = XboxVGames_IsOurLaunch(spec);
 	if (ours) XboxVGames_WriteLoaderEnv();
+	// No second process here (the PS4): the app relaunches into the game.
+	if (ours && XboxEmbed_Available()) {
+		VGames_MarkPlayed(spec);
+		XboxEmbed_Launch(spec);
+		return;
+	}
 	// MangoHud draws on the game's own window (see XboxVGames_WriteLoaderEnv).
 	bool hosted = ours && g_xboxEmu.inWindow && !g_xboxEmu.mangohud && XboxHost_Prepare();
 	bool ok = Launch_ExpandAndSpawn(spec, opts, finalCmd, sizeof(finalCmd), &proc);

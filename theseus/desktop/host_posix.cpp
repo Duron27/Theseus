@@ -14,6 +14,9 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#ifdef __ORBIS__
+#include <orbis/libkernel.h>
+#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/sysctl.h>
@@ -166,6 +169,17 @@ bool Host_MemoryStatus(uint64_t* totalBytes, uint64_t* availBytes) {
 	vm_statistics_data_t vmstat;
 	if (host_statistics(mach_host_self(), HOST_VM_INFO, (host_info_t)&vmstat, &count) == KERN_SUCCESS)
 		avail = (uint64_t)vmstat.free_count * vm_page_size;
+#elif defined(__ORBIS__)
+	// No sysinfo() on the PS4 kernel (it left avail at 0, so every
+	// "is there room for this file" check failed). The heap comes out of
+	// flexible memory, so report what is free there. OpenOrbis declares the
+	// call taking size_t; the real one takes size_t*.
+	{
+		size_t flex = 0;
+		((int32_t (*)(size_t*))sceKernelAvailableFlexibleMemorySize)(&flex);
+		avail = (uint64_t)flex;
+		total = 5ull << 30;   // nominal; nothing uses it beyond "nonzero"
+	}
 #else
 	struct sysinfo si;
 	if (sysinfo(&si) == 0) {
@@ -221,3 +235,40 @@ void Host_ShmFree(void* p, size_t bytes, const char* path)
 	if (p) munmap(p, bytes);
 	if (path && *path) unlink(path);
 }
+
+#ifdef __ORBIS__
+#include <pthread.h>
+namespace {
+struct OrbisTlsDtor {
+	void (*fn)(void*);
+	void* obj;
+	OrbisTlsDtor* next;
+};
+static pthread_key_t s_orbisTlsKey;
+static pthread_once_t s_orbisTlsOnce = PTHREAD_ONCE_INIT;
+static void OrbisTlsRunDtors(void* head) {
+	OrbisTlsDtor* n = (OrbisTlsDtor*)head;
+	while (n) {
+		OrbisTlsDtor* next = n->next;
+		if (n->fn) n->fn(n->obj);
+		free(n);
+		n = next;
+	}
+}
+static void OrbisTlsInitKey(void) {
+	pthread_key_create(&s_orbisTlsKey, OrbisTlsRunDtors);
+}
+}
+extern "C" __attribute__((weak))
+int __cxa_thread_atexit_impl(void (*dtor)(void*), void* obj, void* dso_symbol) {
+	(void)dso_symbol;
+	pthread_once(&s_orbisTlsOnce, OrbisTlsInitKey);
+	OrbisTlsDtor* node = (OrbisTlsDtor*)malloc(sizeof(*node));
+	if (!node) return -1;
+	node->fn = dtor;
+	node->obj = obj;
+	node->next = (OrbisTlsDtor*)pthread_getspecific(s_orbisTlsKey);
+	pthread_setspecific(s_orbisTlsKey, node);
+	return 0;
+}
+#endif

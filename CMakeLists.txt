@@ -5,6 +5,7 @@
 #   cmake --build out
 #   cmake -B out -DTARGET_WINDOWS=ON    # also the Windows .exe files
 #   cmake -B out -DBUILD_360=ON         # also xeloader.xex for the Xbox 360
+#   cmake -B out -DTARGET_PS4=ON        # also xbeloader + Theseus for PlayStation 4 (OpenOrbis + vulkan-ps4)
 #
 # (Not `cmake -B build`: build/ is Theseus's own Makefile.) See ALLINONE.md.
 cmake_minimum_required(VERSION 3.20)
@@ -20,6 +21,7 @@ endif()
 option(TARGET_LINUX   "Build xbeloader and Theseus for Linux" ON)
 option(TARGET_WINDOWS "Also build xbeloader.exe and theseus.exe for Windows x64 (msvc-wine + clang-cl, mingw-w64)" OFF)
 option(BUILD_360      "Also build xeloader.xex for the Xbox 360 (xsdk toolchain)" OFF)
+option(TARGET_PS4     "Also build xbeloader and Theseus for PlayStation 4 (OpenOrbis + PS4-OpenGNM/vulkan-ps4)" OFF)
 option(HOMEBREW_STORE "Put the latest Xbox Homebrew Store release in the HDD's Games folder" ON)
 option(HOMEBREW_STORE_UPDATE "Download the Homebrew Store again even when it is there" OFF)
 
@@ -33,20 +35,32 @@ set(XBOX360_BRANCH       "main"       CACHE STRING "xbox360 branch")
 set(LOCAL_SOURCES "" CACHE PATH
     "Copy the forks' working trees from this folder (holding xbeloader/, xboxrecomp/, xboxdashboard/, xbox360/) instead of cloning: uncommitted work included")
 
-set(DIST_DIR "${CMAKE_BINARY_DIR}/dist" CACHE PATH "Where the finished programs go (linux/, win64/, xbox360/)")
+set(DIST_DIR "${CMAKE_BINARY_DIR}/dist" CACHE PATH "Where the finished programs go (linux/, win64/, xbox360/, ps4/)")
 set(XBOX_HDD_DIR "${DIST_DIR}/linux" CACHE PATH
     "The Xbox hard disk folder (C, E, F, G, Games, System). Default: beside Theseus, which is where it looks first")
-set(CROSS_DIR "$ENV{HOME}/cross" CACHE PATH "Downloaded Windows cross dependencies (mingw libraries, Vulkan, glslang)")
+set(CROSS_DIR "$ENV{HOME}/cross" CACHE PATH "Downloaded cross-compile dependencies (Windows, PlayStation 4)")
 set(MSVC_WINE_DIR "$ENV{HOME}/.local/share/msvc-wine/msvc" CACHE PATH "msvc-wine install: MSVC headers, CRT, Windows SDK")
 set(XSDK_TOOLCHAIN "$ENV{HOME}/xsdk-gcc" CACHE PATH "powerpc-xsdk-elf toolchain (built when missing, BUILD_360)")
 set(OPENMW_XENON "$ENV{HOME}/AndroidStudioProjects/openmw-xenon" CACHE PATH
     "openmw-xenon checkout with its console libraries built (BUILD_360: SDL, vulkan4xenon, glslang-xenon)")
+if(DEFINED ENV{OO_PS4_TOOLCHAIN} AND NOT "$ENV{OO_PS4_TOOLCHAIN}" STREQUAL "")
+    set(_default_oo_ps4 "$ENV{OO_PS4_TOOLCHAIN}")
+else()
+    set(_default_oo_ps4 "${CROSS_DIR}/openorbis")
+endif()
+set(OO_PS4_TOOLCHAIN "${_default_oo_ps4}" CACHE PATH
+    "OpenOrbis PS4 Toolchain install (auto-downloaded when missing, TARGET_PS4)")
+set(PS4_PORTLIBS "${CROSS_DIR}/ps4-portlibs" CACHE PATH
+    "PacBrew PS4 OpenOrbis portlibs (SDL2, SDL2_mixer, libmpv, ffmpeg, curl; auto-downloaded, TARGET_PS4)")
+set(PS4_VULKAN_DIR "${CROSS_DIR}/vulkan-ps4" CACHE PATH
+    "PS4-OpenGNM/vulkan-ps4 + opengnm + opengnm-psbc + glslang workspace (auto-downloaded and built, TARGET_PS4)")
 
 set(SRC  "${CMAKE_BINARY_DIR}/src")
 set(TH   "${CMAKE_CURRENT_SOURCE_DIR}")          # this Theseus checkout
 set(DIST_LINUX "${DIST_DIR}/linux")
 set(DIST_WIN64 "${DIST_DIR}/win64")
 set(DIST_360   "${DIST_DIR}/xbox360")
+set(DIST_PS4   "${DIST_DIR}/ps4")
 set(DOWNLOADS  "${CMAKE_BINARY_DIR}/downloads")
 file(MAKE_DIRECTORY "${SRC}" "${DIST_DIR}" "${DOWNLOADS}")
 
@@ -238,7 +252,79 @@ if(BUILD_360)
         USES_TERMINAL_BUILD ON)
 endif()
 
+# ── PlayStation 4 ────────────────────────────────────────────────────────
+if(TARGET_PS4)
+    foreach(tool clang clang++ ld.lld llvm-ar llvm-ranlib ninja curl python3)
+        find_program(_t_ps4_${tool} ${tool})
+        if(NOT _t_ps4_${tool})
+            message(FATAL_ERROR "TARGET_PS4 needs ${tool} on PATH (clang, lld, llvm, ninja-build, curl, python3)")
+        endif()
+    endforeach()
+    execute_process(COMMAND python3 -c "import mako" RESULT_VARIABLE _ps4_mako_rc OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _ps4_mako_rc EQUAL 0)
+        message(FATAL_ERROR "TARGET_PS4 needs Python mako (Fedora: python3-mako; Debian/Ubuntu: python3-mako) for opengnm-psbc Mesa codegen")
+    endif()
+
+    add_custom_target(ps4_toolchain
+        COMMAND ${TH}/cmake/ps4-toolchain-setup.sh ${OO_PS4_TOOLCHAIN} ${PS4_PORTLIBS}
+        COMMENT "OpenOrbis PS4 Toolchain + PacBrew PS4 portlibs" USES_TERMINAL)
+
+    add_custom_target(ps4_vulkan_deps
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR}
+                OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
+                PS4_PORTLIBS=${PS4_PORTLIBS}
+                JOBS=${NPROC}
+                ${TH}/cmake/ps4-vulkan-deps.sh ${PS4_VULKAN_DIR}
+        DEPENDS ps4_toolchain
+        COMMENT "PS4 Vulkan 1.0 stack (PS4-OpenGNM/vulkan-ps4 + opengnm + opengnm-psbc + glslang)" USES_TERMINAL)
+
+    ExternalProject_Add(xbeloader_ps4
+        SOURCE_DIR "${SRC}/xbeloader"
+        BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-ps4"
+        DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+        CMAKE_GENERATOR Ninja
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+                   -DCMAKE_TOOLCHAIN_FILE=${TH}/cmake/ps4-openorbis.cmake
+                   -DOO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
+                   -DPS4_PORTLIBS=${PS4_PORTLIBS}
+                   -DPS4_VULKAN_DIR=${PS4_VULKAN_DIR}
+                   -Dglslang_DIR=${PS4_VULKAN_DIR}/glslang-ps4/lib/cmake/glslang
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/xbeloader
+                COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/eboot.bin ${DIST_PS4}/xbeloader/eboot.bin
+                COMMAND ${CMAKE_COMMAND} -E env OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
+                        ${TH}/cmake/ps4-make-pkg.sh
+                        ${DIST_PS4}/xbeloader ${DIST_PS4}/xbeloader.pkg
+                        "xbeloader" "XBEL00001" "IV0000-XBEL00001_00-XBELOADERPS40000"
+                        ${TH}/build/icon.png
+        DEPENDS ps4_vulkan_deps
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON)
+
+    add_custom_target(theseus_ps4 ALL
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR} THESEUS_DIR=${TH}
+                OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
+                PS4_PORTLIBS=${PS4_PORTLIBS}
+                PS4_VULKAN_DIR=${PS4_VULKAN_DIR}
+                JOBS=${NPROC}
+                BUILDS_ROOT=${CMAKE_BINARY_DIR}/theseus
+                ${TH}/cmake/theseus-ps4.sh
+        COMMAND ${TH}/cmake/allinone/stage-theseus.sh ${CMAKE_BINARY_DIR}/theseus/desktop-ps4 ${DIST_PS4}/theseus
+        COMMAND ${CMAKE_COMMAND} -E env OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
+                ${TH}/cmake/ps4-make-pkg.sh
+                ${DIST_PS4}/theseus ${DIST_PS4}/theseus.pkg
+                "Theseus" "THES00001" "IV0000-THES00001_00-THESEUSPS4000000"
+                ${TH}/build/icon.png
+        DEPENDS ps4_vulkan_deps
+        COMMENT "Theseus (PlayStation 4)" USES_TERMINAL)
+    if(TARGET theseus_win64)
+        add_dependencies(theseus_ps4 theseus_win64)
+    elseif(TARGET theseus_linux)
+        add_dependencies(theseus_ps4 theseus_linux)
+    endif()
+endif()
+
 message(STATUS "")
 message(STATUS "Programs:   ${DIST_DIR}")
 message(STATUS "Xbox HDD:   ${XBOX_HDD_DIR}")
-message(STATUS "Targets:    Linux ${TARGET_LINUX}, Windows ${TARGET_WINDOWS}, Xbox 360 ${BUILD_360}")
+message(STATUS "Targets:    Linux ${TARGET_LINUX}, Windows ${TARGET_WINDOWS}, Xbox 360 ${BUILD_360}, PS4 ${TARGET_PS4}")
