@@ -4,6 +4,13 @@
 // or one level down as in Name/game/default.xbe) shows up under Games, named
 // from its XBE certificate with its $$XTIMAGE as the icon. It launches through
 // xbeloader, which runs the XBE natively: "<xbeloader>" "<path>/default.xbe".
+// A disc image (Name.iso, or Name/Name.iso) is a game too, launched as
+// "<xbeloader>" "<path>/Name.iso": xbeloader runs it from the image.
+//
+// The folder settings may name an SMB share (smb://server/share/path or
+// \\server\share\path): on Linux it is mounted through GNOME gvfs (gio mount)
+// and read from /run/user/<uid>/gvfs. A share mounted any other way is just
+// a path.
 //
 // Injected like ES-DE: live rows, never written to games.ini, rebuilt on every
 // scan. XboxVGames_Poll rescans when the folder changes, so a game copied in
@@ -25,6 +32,15 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <ctype.h>
+#include <errno.h>
+#ifndef _WIN32
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <dirent.h>
+extern char** environ;
+#endif
 
 #include <string>
 #include <vector>
@@ -61,10 +77,115 @@ static std::string s_lastSignature;
 //   <root>/System       xbeloader's own state
 // The setting, else the folder Theseus runs from. Exported to launched
 // xbeloaders as RECOMP_XBOX_ROOT, which lays its disk out the same way.
+// smb://server/share/rest or \\server\share\rest as a local path: the gvfs
+// mount of the share (mounted with gio when absent), else "" with the
+// reason on stderr. Anything else comes back as given. Windows opens UNC
+// paths itself. Remembered per setting value, so a failed mount isn't
+// retried every poll.
+static std::string ResolveShare(const char* in)
+{
+#ifdef _WIN32
+	return in;
+#else
+	bool url = !strncasecmp(in, "smb://", 6);
+	if (!url && !(in[0] == '\\' && in[1] == '\\')) return in;
+	static std::string s_in, s_out;
+	if (s_in == in) return s_out;
+
+	std::string p;
+	for (const char* c = in + (url ? 6 : 2); *c; c++) {
+		if (url && c[0] == '%' && isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])) {
+			char hex[3] = { c[1], c[2], 0 };
+			p += (char)strtol(hex, NULL, 16);
+			c += 2;
+		} else p += *c == '\\' ? '/' : *c;
+	}
+	std::string user;
+	size_t at = p.find('@'), sl = p.find('/');
+	if (url && at != std::string::npos && at < sl) { user = p.substr(0, at); p = p.substr(at + 1); }
+	sl = p.find('/');
+	std::string server = p.substr(0, sl), share, rest;
+	if (sl != std::string::npos) {
+		std::string r = p.substr(sl + 1);
+		size_t s2 = r.find('/');
+		share = r.substr(0, s2);
+		if (s2 != std::string::npos) rest = r.substr(s2 + 1);
+	}
+	if (server.find(':') != std::string::npos) server.erase(server.find(':'));
+	while (!rest.empty() && rest.back() == '/') rest.pop_back();
+	s_in = in;
+	s_out.clear();
+	if (server.empty() || share.empty()) {
+		fprintf(stderr, "[Xbox] %s: expected smb://server/share/path\n", in);
+		return s_out;
+	}
+
+	const char* rt = getenv("XDG_RUNTIME_DIR");
+	char gvfs[300];
+	if (rt && *rt) snprintf(gvfs, sizeof(gvfs), "%s/gvfs", rt);
+	else snprintf(gvfs, sizeof(gvfs), "/run/user/%u/gvfs", (unsigned)getuid());
+	auto find = [&]() -> std::string {
+		DIR* d = opendir(gvfs);
+		std::string hit;
+		if (!d) return hit;
+		while (struct dirent* e = readdir(d)) {
+			if (strncasecmp(e->d_name, "smb-share:", 10)) continue;
+			bool sv = false, sh = false;
+			std::string kv = e->d_name + 10;
+			size_t a = 0;
+			while (a <= kv.size()) {
+				size_t b = kv.find(',', a);
+				std::string t = kv.substr(a, b == std::string::npos ? std::string::npos : b - a);
+				if (!strncasecmp(t.c_str(), "server=", 7) && !strcasecmp(t.c_str() + 7, server.c_str())) sv = true;
+				if (!strncasecmp(t.c_str(), "share=", 6) && !strcasecmp(t.c_str() + 6, share.c_str())) sh = true;
+				if (b == std::string::npos) break;
+				a = b + 1;
+			}
+			if (sv && sh) { hit = std::string(gvfs) + "/" + e->d_name; break; }
+		}
+		closedir(d);
+		return hit;
+	};
+	std::string mnt = find();
+	if (mnt.empty()) {
+		auto esc = [](const std::string& v) {
+			std::string o;
+			for (unsigned char c : v) {
+				if (isalnum(c) || strchr("-._~;$", c)) o += (char)c;
+				else { char h[4]; snprintf(h, sizeof(h), "%%%02X", c); o += h; }
+			}
+			return o;
+		};
+		std::string mount = "smb://" + (user.empty() ? "" : esc(user) + "@") + esc(server) + "/" + esc(share);
+		char* argv[] = { (char*)"gio", (char*)"mount", (char*)mount.c_str(), NULL };
+		pid_t pid;
+		int status = -1;
+		fprintf(stderr, "[Xbox] mounting %s with gio\n", mount.c_str());
+		if (posix_spawnp(&pid, "gio", NULL, NULL, argv, environ) != 0) {
+			fprintf(stderr, "[Xbox] %s: no 'gio' (GNOME gvfs) to mount it; mount the share and give its local path\n", in);
+			return s_out;
+		}
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+		mnt = find();
+		if (mnt.empty()) {
+			fprintf(stderr, "[Xbox] couldn't mount %s (gio exit %d); check the address and credentials\n",
+			        mount.c_str(), WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+			return s_out;
+		}
+	}
+	s_out = rest.empty() ? mnt : mnt + "/" + rest;
+	fprintf(stderr, "[Xbox] %s -> %s\n", in, s_out.c_str());
+	return s_out;
+#endif
+}
+
 const char* XboxVGames_Root()
 {
 	static char buf[600];
-	if (s_xboxRootDir[0]) return s_xboxRootDir;
+	if (s_xboxRootDir[0]) {
+		snprintf(buf, sizeof(buf), "%s", ResolveShare(s_xboxRootDir).c_str());
+		return buf;
+	}
 	snprintf(buf, sizeof(buf), "%s", Plat_ExeDir());
 	return buf;
 }
@@ -82,7 +203,10 @@ static void ExportRoot()
 const char* XboxVGames_Folder()
 {
 	static char buf[600];
-	if (s_xboxGamesDir[0]) return s_xboxGamesDir;
+	if (s_xboxGamesDir[0]) {
+		snprintf(buf, sizeof(buf), "%s", ResolveShare(s_xboxGamesDir).c_str());
+		return buf;
+	}
 	snprintf(buf, sizeof(buf), "%s/Games", XboxVGames_Root());
 	return buf;
 }
@@ -126,20 +250,52 @@ static bool FindXbeIn(const std::string& dir, std::string& out)
 	return found;
 }
 
+static bool IsIsoName(const char* name)
+{
+	size_t n = strlen(name);
+	return n > 4 && strcasecmp(name + n - 4, ".iso") == 0 && name[0] != '.';
+}
+
+// A disc image directly in dir (the first, by name order of the listing).
+static bool FindIsoIn(const std::string& dir, std::string& out)
+{
+	HostDir* d = Host_OpenDir(dir.c_str());
+	if (!d) return false;
+	char name[256];
+	bool isDir, found = false;
+	while (Host_ReadDirType(d, name, sizeof(name), &isDir))
+		if (!isDir && IsIsoName(name)) { out = dir + "/" + name; found = true; break; }
+	Host_CloseDir(d);
+	return found;
+}
+
 static void Scan(const char* root, std::vector<FoundXbe>& out)
 {
 	HostDir* d = Host_OpenDir(root);
 	if (!d) return;
 	char name[256];
 	bool isDir;
-	std::vector<std::string> folders;
-	while (Host_ReadDirType(d, name, sizeof(name), &isDir))
+	std::vector<std::string> folders, isos;
+	while (Host_ReadDirType(d, name, sizeof(name), &isDir)) {
 		if (isDir && name[0] != '.') folders.push_back(name);
+		else if (!isDir && IsIsoName(name)) isos.push_back(name);
+	}
 	Host_CloseDir(d);
+
+	// Name.iso straight in the games folder.
+	for (const std::string& f : isos) {
+		FoundXbe fx;
+		fx.xbe = std::string(root) + "/" + f;
+		fx.dir = root;
+		fx.folder = f.substr(0, f.size() - 4);
+		fx.mtime = MTime(fx.xbe.c_str());
+		out.push_back(fx);
+	}
 
 	for (const std::string& f : folders) {
 		std::string top = std::string(root) + "/" + f, xbe;
 		bool ok = FindXbeIn(top, xbe);
+		if (!ok) ok = FindIsoIn(top, xbe);   // Name/Name.iso
 		if (!ok) {
 			// One level down: Name/game/default.xbe and the like.
 			HostDir* s = Host_OpenDir(top.c_str());
@@ -265,7 +421,8 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 
 	int added = 0;
 	for (const FoundXbe& f : found) {
-		XisoTitleInfo ti = XbeGetTitleInfo(f.xbe.c_str());
+		bool iso = IsIsoName(f.xbe.c_str());
+		XisoTitleInfo ti = iso ? XisoGetTitleInfo(f.xbe.c_str()) : XbeGetTitleInfo(f.xbe.c_str());
 		std::string name = FolderSafeName(ti.valid && ti.titleName[0] ? ti.titleName : f.folder.c_str());
 		if (name.empty()) name = FolderSafeName(f.folder.c_str());
 		if (name.empty()) name = "Xbox Game";

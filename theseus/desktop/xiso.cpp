@@ -388,13 +388,21 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     uint32_t rootDirSector = 0, rootDirSize = 0;
     bool foundRoot = false;
 
-    if (IsoRead(fp, volDescOffset, volDesc, sizeof(volDesc)) &&
-        memcmp(volDesc, "MICROSOFT*XBOX*MEDIA", 20) == 0) {
-        rootDirSector = volDesc[20] | (volDesc[21] << 8) |
-                       (volDesc[22] << 16) | (volDesc[23] << 24);
-        rootDirSize   = volDesc[24] | (volDesc[25] << 8) |
-                       (volDesc[26] << 16) | (volDesc[27] << 24);
-        foundRoot = true;
+    // The game partition may follow a video partition (redump images):
+    // try each known start, as xbeloader's xiso.c does.
+    static const uint64_t bases[] = { 0, 0xFD90, 0x30600, 0xFD90000, 0x18300000 };
+    uint64_t base = 0;
+    for (uint64_t b : bases) {
+        if (IsoRead(fp, b + volDescOffset, volDesc, sizeof(volDesc)) &&
+            memcmp(volDesc, "MICROSOFT*XBOX*MEDIA", 20) == 0) {
+            rootDirSector = volDesc[20] | (volDesc[21] << 8) |
+                           (volDesc[22] << 16) | (volDesc[23] << 24);
+            rootDirSize   = volDesc[24] | (volDesc[25] << 8) |
+                           (volDesc[26] << 16) | (volDesc[27] << 24);
+            foundRoot = true;
+            base = b;
+            break;
+        }
     }
 
     if (!foundRoot) {
@@ -405,12 +413,13 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     // Find default.xbe in root directory
     uint64_t xbeOffset = 0;
     uint32_t xbeSize = 0;
-    uint64_t rootDirOffset = (uint64_t)rootDirSector * XISO_SECTOR_SIZE;
+    uint64_t rootDirOffset = base + (uint64_t)rootDirSector * XISO_SECTOR_SIZE;
 
     if (!FindDefaultXbe(fp, rootDirOffset, rootDirSize, &xbeOffset, &xbeSize)) {
         fclose(fp);
         return info;
     }
+    xbeOffset += base;
 
     ReadXbeTitle(fp, xbeOffset, xbeSize, info);
     fclose(fp);
