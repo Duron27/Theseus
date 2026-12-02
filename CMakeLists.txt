@@ -1,0 +1,244 @@
+# The all-in-one build: the OG Xbox desktop (Theseus) and its emulator
+# (xbeloader), with everything they need, from one configure and build.
+#
+#   cmake -B out                        # Linux: Theseus + xbeloader + Xbox HDD
+#   cmake --build out
+#   cmake -B out -DTARGET_WINDOWS=ON    # also the Windows .exe files
+#   cmake -B out -DBUILD_360=ON         # also xeloader.xex for the Xbox 360
+#
+# (Not `cmake -B build`: build/ is Theseus's own Makefile.) See ALLINONE.md.
+cmake_minimum_required(VERSION 3.20)
+project(theseus_allinone NONE)
+include(ExternalProject)
+include(ProcessorCount)
+ProcessorCount(NPROC)
+if(NPROC EQUAL 0)
+    set(NPROC 4)
+endif()
+
+# ── Options ──────────────────────────────────────────────────────────────
+option(TARGET_LINUX   "Build xbeloader and Theseus for Linux" ON)
+option(TARGET_WINDOWS "Also build xbeloader.exe and theseus.exe for Windows x64 (msvc-wine + clang-cl, mingw-w64)" OFF)
+option(BUILD_360      "Also build xeloader.xex for the Xbox 360 (xsdk toolchain)" OFF)
+option(HOMEBREW_STORE "Put the latest Xbox Homebrew Store release in the HDD's Games folder" ON)
+option(HOMEBREW_STORE_UPDATE "Download the Homebrew Store again even when it is there" OFF)
+
+set(FORKS_OWNER "Duron27" CACHE STRING "GitHub owner of the xbeloader/xboxrecomp/xboxdashboard/xbox360 forks")
+option(FORKS_HTTPS "Clone the forks over HTTPS instead of SSH (git@github.com, needs ssh-add)" OFF)
+option(FORKS_UPDATE "git pull the cloned forks at every configure" OFF)
+set(XBELOADER_BRANCH     "main"       CACHE STRING "xbeloader branch")
+set(XBOXRECOMP_BRANCH    "360os-work" CACHE STRING "xboxrecomp branch")
+set(XBOXDASHBOARD_BRANCH "360os-work" CACHE STRING "xboxdashboard branch")
+set(XBOX360_BRANCH       "main"       CACHE STRING "xbox360 branch")
+set(LOCAL_SOURCES "" CACHE PATH
+    "Copy the forks' working trees from this folder (holding xbeloader/, xboxrecomp/, xboxdashboard/, xbox360/) instead of cloning: uncommitted work included")
+
+set(DIST_DIR "${CMAKE_BINARY_DIR}/dist" CACHE PATH "Where the finished programs go (linux/, win64/, xbox360/)")
+set(XBOX_HDD_DIR "${DIST_DIR}/linux" CACHE PATH
+    "The Xbox hard disk folder (C, E, F, G, Games, System). Default: beside Theseus, which is where it looks first")
+set(CROSS_DIR "$ENV{HOME}/cross" CACHE PATH "Downloaded Windows cross dependencies (mingw libraries, Vulkan, glslang)")
+set(MSVC_WINE_DIR "$ENV{HOME}/.local/share/msvc-wine/msvc" CACHE PATH "msvc-wine install: MSVC headers, CRT, Windows SDK")
+set(XSDK_TOOLCHAIN "$ENV{HOME}/xsdk-gcc" CACHE PATH "powerpc-xsdk-elf toolchain (built when missing, BUILD_360)")
+set(OPENMW_XENON "$ENV{HOME}/AndroidStudioProjects/openmw-xenon" CACHE PATH
+    "openmw-xenon checkout with its console libraries built (BUILD_360: SDL, vulkan4xenon, glslang-xenon)")
+
+set(SRC  "${CMAKE_BINARY_DIR}/src")
+set(TH   "${CMAKE_CURRENT_SOURCE_DIR}")          # this Theseus checkout
+set(DIST_LINUX "${DIST_DIR}/linux")
+set(DIST_WIN64 "${DIST_DIR}/win64")
+set(DIST_360   "${DIST_DIR}/xbox360")
+set(DOWNLOADS  "${CMAKE_BINARY_DIR}/downloads")
+file(MAKE_DIRECTORY "${SRC}" "${DIST_DIR}" "${DOWNLOADS}")
+
+find_package(Git REQUIRED)
+
+# ── Sources ──────────────────────────────────────────────────────────────
+# The forks sit side by side in out/src, the layout xbeloader expects
+# (../xboxrecomp, ../xbox360/core).
+function(get_fork name branch)
+    set(dir "${SRC}/${name}")
+    if(LOCAL_SOURCES)
+        find_program(RSYNC rsync REQUIRED)
+        message(STATUS "${name}: copying the working tree from ${LOCAL_SOURCES}/${name}")
+        execute_process(COMMAND ${RSYNC} -a --delete
+                        --exclude=/.git --exclude=/bin/ --exclude=/build/ --exclude=/build-*/
+                        --exclude=/install-*/
+                        "${LOCAL_SOURCES}/${name}/" "${dir}/"
+                        RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "${name}: copy from ${LOCAL_SOURCES}/${name} failed")
+        endif()
+        return()
+    endif()
+    if(FORKS_HTTPS)
+        set(url "https://github.com/${FORKS_OWNER}/${name}.git")
+    else()
+        set(url "git@github.com:${FORKS_OWNER}/${name}.git")
+    endif()
+    if(NOT EXISTS "${dir}/.git")
+        message(STATUS "${name}: cloning ${url} (${branch})")
+        execute_process(COMMAND ${GIT_EXECUTABLE} clone --branch ${branch} ${url} "${dir}"
+                        RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "${name}: git clone ${url} failed. Over SSH, load your key first "
+                    "(ssh-add ~/.ssh/id_rsa), or configure with -DFORKS_HTTPS=ON.")
+        endif()
+    elseif(FORKS_UPDATE)
+        execute_process(COMMAND ${GIT_EXECUTABLE} -C "${dir}" pull --ff-only RESULT_VARIABLE rc)
+    endif()
+endfunction()
+
+get_fork(xbeloader     ${XBELOADER_BRANCH})
+get_fork(xboxrecomp    ${XBOXRECOMP_BRANCH})
+get_fork(xboxdashboard ${XBOXDASHBOARD_BRANCH})
+get_fork(xbox360       ${XBOX360_BRANCH})
+
+# Theseus's submodules (bgfx, bx, bimg, projectM), shallow.
+foreach(sm bx bimg bgfx projectm)
+    if(NOT EXISTS "${TH}/theseus/third-party/${sm}/.git")
+        message(STATUS "Theseus: submodule theseus/third-party/${sm}")
+        execute_process(COMMAND ${GIT_EXECUTABLE} -C "${TH}" submodule update --init --recursive --depth 1
+                                theseus/third-party/${sm}
+                        RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "Theseus: git submodule update for ${sm} failed")
+        endif()
+    endif()
+endforeach()
+
+# ── The Xbox hard disk and the Homebrew Store ────────────────────────────
+add_custom_target(xbox_hdd ALL
+    COMMAND ${CMAKE_COMMAND} -DHDD=${XBOX_HDD_DIR} -P ${TH}/cmake/allinone/make-hdd.cmake
+    COMMENT "Xbox HDD folder")
+if(HOMEBREW_STORE)
+    add_custom_target(homebrew_store ALL
+        COMMAND ${CMAKE_COMMAND} -DHDD=${XBOX_HDD_DIR} -DDOWNLOADS=${DOWNLOADS}
+                -DUPDATE=${HOMEBREW_STORE_UPDATE} -P ${TH}/cmake/allinone/homebrew-store.cmake
+        DEPENDS xbox_hdd
+        COMMENT "Xbox Homebrew Store")
+endif()
+
+# ── Linux ────────────────────────────────────────────────────────────────
+if(TARGET_LINUX)
+    # xbeloader writes its programs into its own bin/.
+    ExternalProject_Add(xbeloader_linux
+        SOURCE_DIR "${SRC}/xbeloader"
+        BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-linux"
+        DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_LINUX}
+                COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/xbeloader
+                        ${SRC}/xbeloader/bin/xbeloader-interp ${DIST_LINUX}/
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON)
+
+    add_custom_target(bgfx_linux
+        COMMAND ${CMAKE_COMMAND} -E env JOBS=${NPROC} ${TH}/cmake/allinone/build-bgfx.sh ${TH} linux
+        COMMENT "bgfx (Linux)" USES_TERMINAL)
+    # Theseus's Makefile builds into out/theseus; the program and what it
+    # loads at run time (lib/, Configs/, Data/, Library/) go to dist/linux.
+    add_custom_target(theseus_linux ALL
+        COMMAND make -C ${TH}/build desktop -j${NPROC} BUILDS_ROOT=${CMAKE_BINARY_DIR}/theseus
+        COMMAND ${TH}/cmake/allinone/stage-theseus.sh ${CMAKE_BINARY_DIR}/theseus/desktop ${DIST_LINUX}
+        DEPENDS bgfx_linux
+        COMMENT "Theseus (Linux)" USES_TERMINAL)
+    if(NOT XBOX_HDD_DIR STREQUAL DIST_LINUX)
+        add_custom_target(theseus_linux_hdd ALL
+            COMMAND ${CMAKE_COMMAND} -DDIST=${DIST_LINUX} -DHDD=${XBOX_HDD_DIR}
+                    -P ${TH}/cmake/allinone/theseus-hdd-config.cmake
+            DEPENDS theseus_linux xbox_hdd)
+    endif()
+endif()
+
+# ── Windows x64 ──────────────────────────────────────────────────────────
+if(TARGET_WINDOWS)
+    foreach(tool clang-cl lld-link llvm-lib llvm-rc llvm-dlltool x86_64-w64-mingw32-g++ 7z ninja)
+        find_program(_t_${tool} ${tool})
+        if(NOT _t_${tool})
+            message(FATAL_ERROR "TARGET_WINDOWS needs ${tool} on PATH (clang, lld, llvm, mingw64-gcc-c++, p7zip, ninja-build)")
+        endif()
+    endforeach()
+    add_custom_target(msvc_wine
+        COMMAND ${TH}/cmake/msvc-wine-setup.sh ${MSVC_WINE_DIR}
+        COMMENT "MSVC headers and SDK (msvc-wine)" USES_TERMINAL)
+    add_custom_target(vulkan_win64_deps
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR} MSVC_WINE_DIR=${MSVC_WINE_DIR}
+                ${TH}/cmake/windows-vulkan-deps.sh
+        DEPENDS msvc_wine
+        COMMENT "Vulkan headers + glslang for Windows" USES_TERMINAL)
+    ExternalProject_Add(xbeloader_win64
+        SOURCE_DIR "${SRC}/xbeloader"
+        BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-win64"
+        DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+        CMAKE_GENERATOR Ninja
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+                   -DCMAKE_TOOLCHAIN_FILE=${TH}/cmake/windows-clang-cl.cmake
+                   -DMSVC_WINE_DIR=${MSVC_WINE_DIR}
+                   -Dglslang_DIR=${CROSS_DIR}/glslang-win64/lib/cmake/glslang
+                   -DVulkan_INCLUDE_DIR=${CROSS_DIR}/vulkan-win64/include
+                   -DVulkan_LIBRARY=${CROSS_DIR}/vulkan-win64/lib/vulkan-1.lib
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_WIN64}
+                COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/xbeloader.exe ${DIST_WIN64}/
+        DEPENDS vulkan_win64_deps
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON)
+    add_custom_target(theseus_win64 ALL
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR} THESEUS_DIR=${TH}
+                BUILDS_ROOT=${CMAKE_BINARY_DIR}/theseus ${TH}/cmake/theseus-windows.sh
+        COMMAND ${TH}/cmake/allinone/stage-theseus.sh ${CMAKE_BINARY_DIR}/theseus/desktop-win64 ${DIST_WIN64}
+        COMMENT "Theseus (Windows x64)" USES_TERMINAL)
+    # Theseus and xbeloader both run make/cmake on the same checkouts;
+    # one at a time.
+    if(TARGET theseus_linux)
+        add_dependencies(theseus_win64 theseus_linux)
+    endif()
+endif()
+
+# ── Xbox 360 ─────────────────────────────────────────────────────────────
+if(BUILD_360)
+    # The xenosworks SDK and console libraries, at the branches openmw-xenon uses.
+    set(XW "${SRC}/xenosworks")
+    foreach(spec "xsdk:main" "vulkan4xenon:main" "SDL-xenon:xenon" "glslang-xenon:xenon")
+        string(REPLACE ":" ";" spec "${spec}")
+        list(GET spec 0 repo)
+        list(GET spec 1 branch)
+        if(NOT EXISTS "${XW}/${repo}/.git")
+            message(STATUS "xenosworks/${repo}: cloning (${branch})")
+            execute_process(COMMAND ${GIT_EXECUTABLE} clone --branch ${branch}
+                                    https://github.com/xenosworks/${repo}.git "${XW}/${repo}"
+                            RESULT_VARIABLE rc)
+            if(NOT rc EQUAL 0)
+                message(FATAL_ERROR "xenosworks/${repo}: clone failed")
+            endif()
+        endif()
+    endforeach()
+    if(NOT EXISTS "${OPENMW_XENON}/cmake/xenon-toolchain.cmake")
+        message(FATAL_ERROR "BUILD_360: OPENMW_XENON (${OPENMW_XENON}) is not an openmw-xenon checkout. "
+                "xeloader links the console libraries it builds (SDL, vulkan4xenon, glslang-xenon).")
+    endif()
+    add_custom_target(xsdk_toolchain
+        COMMAND ${CMAKE_COMMAND} -E env PREFIX=${XSDK_TOOLCHAIN} JOBS=${NPROC}
+                sh -c "test -x '${XSDK_TOOLCHAIN}/bin/powerpc-xsdk-elf-gcc' || '${XW}/xsdk/tools/toolchain/build.sh'"
+        COMMENT "powerpc-xsdk-elf toolchain (built once, into ${XSDK_TOOLCHAIN})" USES_TERMINAL)
+    ExternalProject_Add(xeloader_360
+        SOURCE_DIR "${SRC}/xbeloader"
+        BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-xsdk"
+        DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+                   -DCMAKE_TOOLCHAIN_FILE=${SRC}/xbox360/cmake/xeloader-toolchain.cmake
+                   -DOPENMW_XENON=${OPENMW_XENON}
+                   -DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN}
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_360}
+                COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/xbeloader-interp.xex ${DIST_360}/xeloader.xex
+        DEPENDS xsdk_toolchain
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON)
+endif()
+
+message(STATUS "")
+message(STATUS "Programs:   ${DIST_DIR}")
+message(STATUS "Xbox HDD:   ${XBOX_HDD_DIR}")
+message(STATUS "Targets:    Linux ${TARGET_LINUX}, Windows ${TARGET_WINDOWS}, Xbox 360 ${BUILD_360}")
