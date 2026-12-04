@@ -78,6 +78,43 @@ static std::string s_lastSignature;
 //   <root>/System       xbeloader's own state
 // The setting, else the folder Theseus runs from. Exported to launched
 // xbeloaders as RECOMP_XBOX_ROOT, which lays its disk out the same way.
+#if defined(__linux__) && !defined(__ORBIS__) && !defined(__XSDK__)
+// KDE keeps share passwords in KWallet, which gio (gvfs) never reads, so on a
+// KDE desktop the share is mounted through kio-fuse, as Dolphin would see it:
+// org.kde.KIOFuse's mountUrl gives back the local path (D-Bus activated).
+// "" when kio-fuse isn't there or the mount fails.
+static std::string KioFuseMount(const std::string& url)
+{
+	int fd[2];
+	if (pipe(fd) != 0) return "";
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
+	posix_spawn_file_actions_addclose(&fa, fd[0]);
+	char* argv[] = { (char*)"busctl", (char*)"--user", (char*)"--timeout=60", (char*)"call",
+	                 (char*)"org.kde.KIOFuse", (char*)"/org/kde/KIOFuse", (char*)"org.kde.KIOFuse.VFS",
+	                 (char*)"mountUrl", (char*)"s", (char*)url.c_str(), NULL };
+	pid_t pid;
+	int ok = posix_spawnp(&pid, "busctl", &fa, NULL, argv, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	close(fd[1]);
+	std::string out;
+	if (ok == 0) {
+		char b[512];
+		ssize_t n;
+		while ((n = read(fd[0], b, sizeof b)) > 0 || (n < 0 && errno == EINTR))
+			if (n > 0) out.append(b, (size_t)n);
+		int status;
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) out.clear();
+	}
+	close(fd[0]);
+	// Reply: s "/run/user/<uid>/kio-fuse-XXXXXX/smb/..."
+	size_t q0 = out.find('"'), q1 = out.rfind('"');
+	return (q0 != std::string::npos && q1 > q0) ? out.substr(q0 + 1, q1 - q0 - 1) : "";
+}
+#endif
+
 // smb://server/share/rest or \\server\share\rest as a local path: the gvfs
 // mount of the share (mounted with gio when absent), else "" with the
 // reason on stderr. Anything else comes back as given. Windows opens UNC
@@ -158,6 +195,16 @@ static std::string ResolveShare(const char* in)
 			return o;
 		};
 		std::string mount = "smb://" + (user.empty() ? "" : esc(user) + "@") + esc(server) + "/" + esc(share);
+#if defined(__linux__) && !defined(__ORBIS__) && !defined(__XSDK__)
+		const char* de = getenv("XDG_CURRENT_DESKTOP");
+		if (de && strcasestr(de, "KDE")) {
+			fprintf(stderr, "[Xbox] mounting %s with kio-fuse\n", mount.c_str());
+			mnt = KioFuseMount(mount);
+			if (mnt.empty())
+				fprintf(stderr, "[Xbox] kio-fuse couldn't mount %s; trying gio\n", mount.c_str());
+		}
+		if (mnt.empty()) {
+#endif
 		char* argv[] = { (char*)"gio", (char*)"mount", (char*)mount.c_str(), NULL };
 		pid_t pid;
 		int status = -1;
@@ -173,6 +220,9 @@ static std::string ResolveShare(const char* in)
 			        mount.c_str(), WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 			return s_out;
 		}
+#if defined(__linux__) && !defined(__ORBIS__) && !defined(__XSDK__)
+		}
+#endif
 	}
 	s_out = rest.empty() ? mnt : mnt + "/" + rest;
 	fprintf(stderr, "[Xbox] %s -> %s\n", in, s_out.c_str());
