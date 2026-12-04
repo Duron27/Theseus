@@ -48,7 +48,12 @@ bgfx::ShaderHandle theseus_bgfx_load_shader(const char* name)
 	switch (bgfx::getRendererType()) {
 		case bgfx::RendererType::Direct3D11: sub = "dx11";   break;
 		case bgfx::RendererType::Metal:      sub = "metal";  break;
+#if defined(THESEUS_HOST_X360)
+		// Built with shaderc --define THESEUS_X360 (no integer bit operations).
+		case bgfx::RendererType::Vulkan:     sub = "spirv360"; break;
+#else
 		case bgfx::RendererType::Vulkan:     sub = "spirv";  break;
+#endif
 		case bgfx::RendererType::OpenGL:     sub = "glsl";   break;
 		case bgfx::RendererType::OpenGLES:   sub = "essl";   break;
 		default: break;
@@ -704,8 +709,8 @@ static void PreSwapOverlays() {
 }
 
 // g_inspectorOpen is now in inspector.cpp; inspector renders as floating ImGui panel
-#ifdef THESEUS_HOST_PS4
-int  g_msaaSamples = 0;       // PS4 vulkan-ps4: disable MSAA by default
+#if defined(THESEUS_HOST_PS4) || defined(THESEUS_HOST_X360)
+int  g_msaaSamples = 0;       // PS4 vulkan-ps4, 360 vulkan4xenon (eDRAM): MSAA off by default
 #else
 int  g_msaaSamples = 4;       // 0=off, 2/4/8x MSAA (default 4x)
 #endif
@@ -1058,13 +1063,17 @@ int main(int argc, char* argv[]) {
     // Buttons by where they sit, not what's printed on them: the bottom one
     // is A on every pad, and the guide draws each pad's own labels.
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
-#ifdef THESEUS_HOST_PS4
-    // PS4 renders directly via bgfx -> vulkan-ps4 -> GnmVideoOut; use SDL's
+#if defined(THESEUS_HOST_PS4) || defined(THESEUS_HOST_X360)
+    // PS4 renders directly via bgfx -> vulkan-ps4 -> GnmVideoOut (the 360 via
+    // vulkan4xenon's VK_KHR_display, as SDL3-xenon has no video); use SDL's
     // dummy video driver so PacBrew SDL2 does not load Piglet/EGL or contend
     // for VideoOut, while PS4 audio (PS4AUD) and DualShock 4 (libScePad, which
     // also calls PS4_LoadModules & hides the splash screen) still run natively.
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_SetHint("SDL_VIDEODRIVER", "dummy");
+#ifdef THESEUS_HOST_X360
+    setenv("SDL_VIDEO_DRIVER", "dummy", 1);   // SDL3's name, under sdl2-compat
+#endif
 #endif
 
     // Initialize SDL
@@ -1170,7 +1179,7 @@ int main(int argc, char* argv[]) {
                 case 4: bgfxInit.type = bgfx::RendererType::Metal;      break;
                 case 5: bgfxInit.type = bgfx::RendererType::OpenGLES;   break;
                 default:
-#ifdef THESEUS_HOST_PS4
+#if defined(THESEUS_HOST_PS4) || defined(THESEUS_HOST_X360)
                     bgfxInit.type = bgfx::RendererType::Vulkan;
 #else
                     bgfxInit.type = bgfx::RendererType::Count;
@@ -1972,6 +1981,26 @@ int main(int argc, char* argv[]) {
         Frame_PhaseBegin(FP_PRESENT);
         bgfx::frame();
         Frame_PhaseEnd(FP_PRESENT);
+#ifdef THESEUS_HOST_X360
+        // No window to look at while porting: a heartbeat in the log every
+        // 5 s, so a black screen tells "not drawing" from "not presenting".
+        {
+            static uint32_t s_frames = 0, s_last = 0, s_lastFrames = 0;
+            ++s_frames;
+            const uint32_t now = SDL_GetTicks();
+            if (s_last == 0) s_last = now;
+            if (now - s_last >= 5000) {
+                const bgfx::Stats* st = bgfx::getStats();
+                fprintf(stderr, "[X360] frame %u, %.1f fps, %u draws, %u views\n", s_frames,
+                        (s_frames - s_lastFrames) * 1000.0f / (float)(now - s_last),
+                        st ? st->numDraw : 0u, st ? (unsigned)st->numViews : 0u);
+                extern void X360_LogPresentStats();   // host_x360_app.cpp
+                X360_LogPresentStats();
+                s_last = now;
+                s_lastFrames = s_frames;
+            }
+        }
+#endif
 
         if (g_graphicsDebug) {
             Frame_RequestGpuTiming();

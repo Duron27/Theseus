@@ -1827,6 +1827,28 @@ public:
         return l;
     }
 
+#ifdef THESEUS_HOST_X360
+    // The 360 is big-endian: a D3DCOLOR (or packed normal) written as a DWORD
+    // has its bytes as A R G B in memory, where the GPU reads the Uint8x4
+    // attribute as the little-endian B G R A (X Y Z W). Copies the vertices,
+    // reversing those fields' bytes; floats stay as the CPU wrote them.
+    static void X360_CopyVertices(void* dst, const void* src, UINT count, UINT stride, const FVFLayout& l) {
+        memcpy(dst, src, (size_t)count * stride);
+        UINT offs[3], n = 0;
+        if (l.hasPackedNormal) offs[n++] = l.normalOff;
+        if (l.hasDiffuse)      offs[n++] = l.colorOff;
+        if (l.hasSpecular)     offs[n++] = l.specOff;
+        if (n == 0) return;
+        BYTE* p = (BYTE*)dst;
+        for (UINT v = 0; v < count; v++, p += stride)
+            for (UINT k = 0; k < n; k++) {
+                BYTE* c = p + offs[k];
+                BYTE t0 = c[0], t1 = c[1];
+                c[0] = c[3]; c[1] = c[2]; c[2] = t1; c[3] = t0;
+            }
+    }
+#endif
+
     // Lazy-upload a texture's RGBA pixel data to its bgfx handle.
     static void BgfxEnsureTextureUploaded(IDirect3DTexture8* tex) {
         if (!tex || !tex->m_pixels) return;
@@ -2020,6 +2042,26 @@ public:
                 t1 = m_textures[1]->m_bgfxTex;
         }
         bgfx::setTexture(1, g_bgfxFF.s_tex1, t1);
+#ifdef THESEUS_HOST_X360
+        // Porting aid: every draw of one frame 20 s in, with what decides
+        // its colour, to compare with desktop.
+        {
+            static uint32_t s_traceAt = 0;
+            const uint32_t now = SDL_GetTicks();
+            if (now >= 20000 && (s_traceAt == 0 || now - s_traceAt < 60)) {
+                if (s_traceAt == 0) { s_traceAt = now; fprintf(stderr, "[X360 draw] ---- frame trace ----\n"); }
+                fprintf(stderr, "[X360 draw] fvf %03X col %d alpha %d nrm %d env %d | fragC %d fragA %d tex0 %d(%ux%u) tex1 %d | "
+                        "front %.2f %.2f %.2f %.2f delta %.2f %.2f %.2f %.2f tf %08X md %08X aref %.2f\n",
+                        (unsigned)m_fvf, colorSource, alphaSource, nrmType, m_envMapMode ? 1 : 0,
+                        fragColorOp, fragAlphaOp, hasTex0 ? 1 : 0,
+                        hasTex0 && m_textures[0] ? m_textures[0]->m_width : 0u,
+                        hasTex0 && m_textures[0] ? m_textures[0]->m_height : 0u, hasTex1 ? 1 : 0,
+                        m_falloffFront[0], m_falloffFront[1], m_falloffFront[2], m_falloffFront[3],
+                        m_falloffDelta[0], m_falloffDelta[1], m_falloffDelta[2], m_falloffDelta[3],
+                        (unsigned)m_texFactor, (unsigned)m_matDiffuse, alphaRefVal);
+            }
+        }
+#endif
     }
 
     // Submit DrawIndexedPrimitive through bgfx (dynamic VB + transient IB).
@@ -2046,8 +2088,16 @@ public:
             m_streamVB->m_bgfxDirty = true;
         }
         if (m_streamVB->m_bgfxDirty) {
+#ifdef THESEUS_HOST_X360
+            {
+                const bgfx::Memory* mem = bgfx::alloc(vbSize);
+                X360_CopyVertices(mem->data, m_streamVB->m_data, vbSize / m_streamStride, m_streamStride, GetFVFLayout(m_fvf));
+                bgfx::update(m_streamVB->m_bgfxVB, 0, mem);
+            }
+#else
             bgfx::update(m_streamVB->m_bgfxVB, 0,
                 bgfx::copy(m_streamVB->m_data, vbSize));
+#endif
             m_streamVB->m_bgfxDirty = false;
         }
 
@@ -2093,7 +2143,11 @@ public:
         bgfx::TransientVertexBuffer tvb;
         if (bgfx::getAvailTransientVertexBuffer(numVerts, layout) < numVerts) return;
         bgfx::allocTransientVertexBuffer(&tvb, numVerts, layout);
+#ifdef THESEUS_HOST_X360
+        X360_CopyVertices(tvb.data, vertexData, numVerts, vertexStride, GetFVFLayout(m_fvf));
+#else
         memcpy(tvb.data, vertexData, (size_t)numVerts * vertexStride);
+#endif
 
         // QUADLIST expands inline. TRILIST/STRIP/FAN go through ExpandIndices.
         // Both paths emit into the shared scratch buffer.

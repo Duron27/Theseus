@@ -13,6 +13,9 @@
 #include "locale_node.h"
 #include "xap_compile.h"
 #include "runner.h"
+#if defined(THESEUS_HOST_X360)
+#include "byteorder.h"   // .xtf fonts are little-endian; the 360 is not
+#endif
 
 extern void TheseusCreateMeshFVF(DWORD NumFaces, DWORD NumVertices, DWORD Options, DWORD FVF, LPD3DXMESH* ppMesh);
 
@@ -194,17 +197,35 @@ bool CFont::Open(const TCHAR* szFile)
 
 	DWORD dwMagic = 0, cbHeader = 0, cbSet = 0;
 	char face[XTF_FACE_LEN];
+#if defined(THESEUS_HOST_X360)
+	bool ok = ReadExact(m_hFontFile, &dwMagic, 4) && LE32(dwMagic) == XTF0_MAGIC &&
+		ReadExact(m_hFontFile, &cbHeader, 4) &&
+		ReadExact(m_hFontFile, face, XTF_FACE_LEN) &&
+		ReadExact(m_hFontFile, &cbSet, 4) && (LEFix(cbSet), cbSet >= 20);
+#else
 	bool ok = ReadExact(m_hFontFile, &dwMagic, 4) && dwMagic == XTF0_MAGIC &&
 		ReadExact(m_hFontFile, &cbHeader, 4) &&
 		ReadExact(m_hFontFile, face, XTF_FACE_LEN) &&
 		ReadExact(m_hFontFile, &cbSet, 4) && cbSet >= 20;
+#endif
 
 	if (ok)
 	{
 		m_pSet = (XtfGlyphSet*)new BYTE[cbSet];
 		m_pSet->cbThis = cbSet;
+#if defined(THESEUS_HOST_X360)
+		ok = ReadExact(m_hFontFile, &m_pSet->flAccel, cbSet - 4);
+		if (ok)
+		{
+			// Three DWORDs, then the ranges' WORDs; cbThis is already ours.
+			LEFix32Array(&m_pSet->flAccel, 12);
+			LEFix16Array(m_pSet->ranges, cbSet - 16);
+			ok = 16 + m_pSet->cRanges * sizeof (XtfRange) == cbSet;
+		}
+#else
 		ok = ReadExact(m_hFontFile, &m_pSet->flAccel, cbSet - 4) &&
 			16 + m_pSet->cRanges * sizeof (XtfRange) == cbSet;
+#endif
 	}
 
 	if (ok)
@@ -212,6 +233,9 @@ bool CFont::Open(const TCHAR* szFile)
 		DWORD nGlyphs = m_pSet->cGlyphs;
 		m_pGlyphs = new XtfGlyph[nGlyphs];
 		ok = ReadExact(m_hFontFile, m_pGlyphs, nGlyphs * sizeof (XtfGlyph));
+#if defined(THESEUS_HOST_X360)
+		LEFix32Array(m_pGlyphs, nGlyphs * sizeof (XtfGlyph));   // six floats and an offset each
+#endif
 
 		m_ppShapes = new CGlyphShape*[nGlyphs];
 		for (DWORD i = 0; i < nGlyphs; i++)
@@ -250,14 +274,27 @@ bool CFont::LoadGlyph(int nGlyph)
 	bool ok = ReadExact(m_hFontFile, &pShape->nIndices, 2);
 	if (ok)
 	{
+#if defined(THESEUS_HOST_X360)
+		LEFix(pShape->nIndices);
+#endif
 		pShape->indices = new WORD[pShape->nIndices];
 		ok = ReadExact(m_hFontFile, &pShape->nPoints, 2);
 	}
 	if (ok)
 	{
+#if defined(THESEUS_HOST_X360)
+		LEFix(pShape->nPoints);
+#endif
 		pShape->points = new XtfPoint[pShape->nPoints];
 		ok = ReadExact(m_hFontFile, pShape->indices, pShape->nIndices * sizeof (WORD)) &&
 			ReadExact(m_hFontFile, pShape->points, pShape->nPoints * sizeof (XtfPoint));
+#if defined(THESEUS_HOST_X360)
+		if (ok)
+		{
+			LEFix16Array(pShape->indices, pShape->nIndices * sizeof (WORD));
+			LEFix32Array(pShape->points, pShape->nPoints * sizeof (XtfPoint));
+		}
+#endif
 	}
 
 	if (!ok)
@@ -595,6 +632,19 @@ void CFont::CreateTextMesh(const TCHAR* pchText, int nChars, LPD3DXMESH* ppMesh,
 		nFaces += 2;
 		nVerts += 4;
 	}
+
+#if defined(THESEUS_HOST_X360)
+	// Porting aid: which strings become text meshes, and with how much.
+	{
+		static int s_logged = 0;
+		if (s_logged < 120)
+		{
+			s_logged++;
+			fprintf(stderr, "[X360 text] \"%.*s\" (%d chars): %d faces, %d verts\n",
+			        nChars < 60 ? nChars : 60, (const char*)pchText, nChars, nFaces, nVerts);
+		}
+	}
+#endif
 
 	if (nFaces == 0)
 		return;

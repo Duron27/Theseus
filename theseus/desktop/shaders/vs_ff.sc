@@ -37,6 +37,20 @@ uniform vec4 u_FfViewportSize;
 // scale to recover bytes.
 vec3 unpack_normal_111110(vec4 bytes)
 {
+#if defined(THESEUS_X360)
+	// The Xbox 360 build (Data/shaders/spirv360, shaderc --define THESEUS_X360):
+	// xost, its shader compiler under vulkan4xenon, has no integer bit
+	// operations. Every value is a whole number below 2048, exact in a float,
+	// so floor/mod give the same fields as the masks and shifts below.
+	vec4 b = floor(bytes * 255.0 + 0.5);
+	float packed_x = b.r + mod(b.g, 8.0) * 256.0;
+	float packed_y = floor(b.g / 8.0) + mod(b.b, 64.0) * 32.0;
+	float packed_z = floor(b.b / 64.0) + b.a * 4.0;
+	if (packed_x >= 1024.0) packed_x -= 2048.0;
+	if (packed_y >= 1024.0) packed_y -= 2048.0;
+	if (packed_z >= 512.0)  packed_z -= 1024.0;
+	return vec3(packed_x / 1023.0, packed_y / 1023.0, packed_z / 511.0);
+#else
 	int b0 = int(bytes.r * 255.0 + 0.5);
 	int b1 = int(bytes.g * 255.0 + 0.5);
 	int b2 = int(bytes.b * 255.0 + 0.5);
@@ -50,6 +64,7 @@ vec3 unpack_normal_111110(vec4 bytes)
 	return vec3(float(packed_x) / 1023.0,
 	            float(packed_y) / 1023.0,
 	            float(packed_z) / 511.0);
+#endif
 }
 
 void main()

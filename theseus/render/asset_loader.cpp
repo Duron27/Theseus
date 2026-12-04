@@ -26,6 +26,9 @@ extern BOOL g_bEdgeAntialiasOverride;
 #else
 #include "xbx_texture.h"
 #include "host.h"
+#if defined(THESEUS_HOST_X360)
+#include "byteorder.h"   // .xm meshes are little-endian; the 360 is not
+#endif
 extern int g_nVertPerFrame;
 extern int g_nTriPerFrame;
 #endif
@@ -1081,6 +1084,10 @@ bool CMesh::Create(HANDLE hFile)
 	MESHFILEHEADER hdr;
 	DWORD cbRead;
 	ReadFile(hFile, &hdr, sizeof(hdr), &cbRead, NULL);
+#if defined(THESEUS_HOST_X360)
+	LEFix(hdr.dwPrimitiveType); LEFix(hdr.dwFaceCount); LEFix(hdr.dwFVF);
+	LEFix(hdr.dwVertexStride); LEFix(hdr.dwVertexCount); LEFix(hdr.dwIndexCount);
+#endif
 
 	if (hdr.dwPrimitiveType == 4)
 		m_drawMode = D3DPT_TRIANGLELIST;
@@ -1112,11 +1119,17 @@ bool CMesh::Create(HANDLE hFile)
 	m_vertexBuffer->Lock(0, 0, &pb, D3DLOCK_DISCARD);
 #endif
 	ReadFile(hFile, pb, cbVertices, &cbRead, NULL);
+#if defined(THESEUS_HOST_X360)
+	LEFix32Array(pb, cbVertices);   // FVF vertices: floats and D3DCOLORs, as the XIP meshes
+#endif
 	m_vertexBuffer->Unlock();
 
 	TheseusCreateIndexBuffer(cbIndices, D3DUSAGE_DYNAMIC, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &m_indexBuffer);
 	m_indexBuffer->Lock(0, cbIndices, &pb, D3DLOCK_DISCARD);
 	ReadFile(hFile, pb, cbIndices, &cbRead, NULL);
+#if defined(THESEUS_HOST_X360)
+	LEFix16Array(pb, cbIndices);
+#endif
 	m_indexBuffer->Unlock();
 
 	return true;

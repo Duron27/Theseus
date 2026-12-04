@@ -102,6 +102,11 @@ static bool ReadLanguageFile(const char* name)
 		return false;
 
 	units = got / 2;
+#if defined(THESEUS_HOST_X360)
+	// UTF-16LE on a big-endian CPU: each unit read byte-swapped.
+	for (DWORD i = 0; i < units; i++)
+		raw[i] = (WORD)(raw[i] >> 8 | raw[i] << 8);
+#endif
 	raw[units] = 0;
 	WORD* start = (units > 0 && raw[0] == 0xfeff) ? raw + 1 : raw;
 	int count = (int)(raw + units - start);

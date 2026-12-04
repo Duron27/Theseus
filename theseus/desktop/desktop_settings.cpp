@@ -180,7 +180,12 @@ static const SettingDef kDefs[] = {
       NOENUM, 0, 0, 0, NULL, ApplyStartAtLogin },
     S_BOOL("UseOnScreenKeyboard", "Desktop", "General", "On-Screen Keyboard Only", g_bUseOnScreenKeyboard, "0", 0),
     S_BOOL("ShowBootAnimation",   "Desktop", "General", "Boot Animation",          g_bShowBootAnimation,   "1", 0),
-    { "MSAA", "Desktop", "Display", "Anti-Aliasing", SK_ENUM, &g_msaaSamples, 0, "4", SF_STRICT,
+#if defined(THESEUS_HOST_X360)
+#  define THESEUS_MSAA_DEFAULT "0"   // vulkan4xenon: no multisampled D32S8 depth
+#else
+#  define THESEUS_MSAA_DEFAULT "4"
+#endif
+    { "MSAA", "Desktop", "Display", "Anti-Aliasing", SK_ENUM, &g_msaaSamples, 0, THESEUS_MSAA_DEFAULT, SF_STRICT,
       ENUM(kMsaaVals, kMsaaLbl, NULL), 0, 0, 0, NULL, ApplyMsaa },
     { "Vsync", "Desktop", "Display", "VSync", SK_ENUM, &g_vsyncMode, 0, "0", 0,
       ENUM(kVsyncVals, kVsyncLbl, NULL), 0, 2, 0, NULL, ApplyVsync },

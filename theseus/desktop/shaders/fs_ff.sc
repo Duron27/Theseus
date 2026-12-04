@@ -20,6 +20,39 @@ uniform vec4 u_FfFragFlags2;
 
 void main()
 {
+#if defined(THESEUS_X360)
+	// The Xbox 360 build: xost won't take branch-assigned locals beside a
+	// discard, so each op is picked by 0/1 weights and the alpha test is one
+	// discard at the end. Same result as the branches below for every flag.
+	float colorOp   = u_FfFragFlags1.x;
+	float alphaOp   = u_FfFragFlags1.y;
+	float hasTex1   = step(0.5, abs(u_FfFragFlags1.z));
+	float t1Alpha   = step(0.5, u_FfFragFlags1.w) * (1.0 - step(1.5, u_FfFragFlags1.w));
+	float t1Color   = step(0.5, u_FfFragFlags2.x) * (1.0 - step(1.5, u_FfFragFlags2.x));
+	float alphaRef  = u_FfFragFlags2.y;
+
+	vec4 tex   = texture2D(s_tex0, v_texcoord0);
+	vec4 tex1v = texture2D(s_tex1, v_texcoord0);
+
+	// int(x) truncates; the ops are whole numbers, so x < 0.5 is op 0 and so on.
+	float c0 = 1.0 - step(0.5, colorOp);
+	float c1 = step(0.5, colorOp) * (1.0 - step(1.5, colorOp));
+	float c2 = step(1.5, colorOp) * (1.0 - step(2.5, colorOp));
+	float c3 = step(2.5, colorOp);
+	vec3 color = v_color0.rgb * c0 + tex.rgb * c1 + v_color0.rgb * tex.rgb * c2 + (v_color0.rgb + tex.rgb) * c3;
+
+	float a0 = 1.0 - step(0.5, alphaOp);
+	float a1 = step(0.5, alphaOp) * (1.0 - step(1.5, alphaOp));
+	float a2 = step(1.5, alphaOp);
+	float alpha = v_color0.a * a0 + tex.a * a1 + v_color0.a * tex.a * a2;
+
+	alpha = mix(alpha, alpha * tex1v.a, hasTex1 * t1Alpha);
+	color = mix(color, clamp(color + tex1v.rgb, 0.0, 1.0), hasTex1 * t1Color);
+
+	// alphaRef > 0 && alpha < alphaRef, as one comparison (no short-circuit branch).
+	if (min(alphaRef, alphaRef - alpha) > 0.0) discard;
+	gl_FragColor = vec4(color, alpha);
+#else
 	int colorOp    = int(u_FfFragFlags1.x);
 	int alphaOp    = int(u_FfFragFlags1.y);
 	int hasTex1    = int(u_FfFragFlags1.z);
@@ -49,4 +82,5 @@ void main()
 	vec4 finalColor = vec4(color, alpha);
 	if (alphaRef > 0.0 && finalColor.a < alphaRef) discard;
 	gl_FragColor = finalColor;
+#endif
 }

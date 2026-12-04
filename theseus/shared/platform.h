@@ -10,7 +10,7 @@
 #  if defined(THESEUS_DESKTOP)
 #    error "_XBOX and THESEUS_DESKTOP are both set. Pick one target."
 #  endif
-#  if defined(THESEUS_HOST_WIN) || defined(THESEUS_HOST_MAC) || defined(THESEUS_HOST_LINUX) || defined(THESEUS_HOST_PS4)
+#  if defined(THESEUS_HOST_WIN) || defined(THESEUS_HOST_MAC) || defined(THESEUS_HOST_LINUX) || defined(THESEUS_HOST_PS4) || defined(THESEUS_HOST_X360)
 #    error "The Xbox build has no host OS."
 #  endif
 #else
@@ -27,7 +27,11 @@
 #    define THESEUS_HOST_LINUX 1
 #  elif defined(__ORBIS__)
 #    define THESEUS_HOST_PS4 1
+#  elif defined(__XSDK__)
+     // The Xbox 360 under xsdk: big-endian PowerPC, a C library and
+     // pthreads, no processes, no dlopen, no sockets API of the BSD kind.
+#    define THESEUS_HOST_X360 1
 #  else
-#    error "Unknown desktop host OS. Theseus builds for Windows, macOS, Linux and PS4."
+#    error "Unknown desktop host OS. Theseus builds for Windows, macOS, Linux, PS4 and the Xbox 360."
 #  endif
 #endif

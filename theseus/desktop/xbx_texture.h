@@ -5,6 +5,15 @@
 #pragma once
 
 #include "d3d8_sdl.h"
+#if defined(THESEUS_HOST_X360)
+// XPR files are little-endian; the 360 swaps each value it reads.
+#include "byteorder.h"
+#define XBX_LE16(v) LE16(v)
+#define XBX_LE32(v) LE32(v)
+#else
+#define XBX_LE16(v) (v)
+#define XBX_LE32(v) (v)
+#endif
 
 // XPR_HEADER and XPR_MAGIC_VALUE defined in sdl_platform.h (via std.h)
 
@@ -122,9 +131,9 @@ public:
 // DXT decompression (simplified S3TC decoder)
 // -------------------------------------------------------
 inline void DXT_DecodeColorBlock(const BYTE* block, BYTE* outRGBA, int stride, bool hasAlpha) {
-    WORD c0 = *(WORD*)(block + 0);
-    WORD c1 = *(WORD*)(block + 2);
-    DWORD bits = *(DWORD*)(block + 4);
+    WORD c0 = XBX_LE16(*(WORD*)(block + 0));
+    WORD c1 = XBX_LE16(*(WORD*)(block + 2));
+    DWORD bits = XBX_LE32(*(DWORD*)(block + 4));
 
     BYTE colors[4][4]; // [idx][R,G,B,A]
     // Decode 565 colors
@@ -196,7 +205,7 @@ inline void DXT_DecompressDXT3(const BYTE* src, BYTE* dst, DWORD w, DWORD h, int
             DXT_DecodeColorBlock(src, block, 16, true);
             src += 8;
             for (int y = 0; y < 4; y++) {
-                WORD alphaRow = *(WORD*)(alphaBlock + y * 2);
+                WORD alphaRow = XBX_LE16(*(WORD*)(alphaBlock + y * 2));
                 for (int x = 0; x < 4; x++) {
                     int a4 = (alphaRow >> (x * 4)) & 0xF;
                     block[(y*4+x)*4+3] = (BYTE)(a4 * 255 / 15);
@@ -260,6 +269,11 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
     if (!pbContent || cbContent < (int)sizeof(XPR_HEADER)) return NULL;
 
     const XPR_HEADER* pxprh = (const XPR_HEADER*)pbContent;
+#if defined(THESEUS_HOST_X360)
+    XPR_HEADER xprLE = *pxprh;
+    LEFix(xprLE.dwMagic); LEFix(xprLE.dwTotalSize); LEFix(xprLE.dwHeaderSize);
+    pxprh = &xprLE;
+#endif
     if (pxprh->dwMagic != XPR_MAGIC_VALUE) {
         fprintf(stderr, "[XBX] Bad magic: 0x%08X (expected 0x%08X)\n", pxprh->dwMagic, XPR_MAGIC_VALUE);
         return NULL;
@@ -278,7 +292,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
 
     // Validate it's a texture resource
     const DWORD* pResource = (const DWORD*)(pbContent + sizeof(XPR_HEADER));
-    DWORD common = pResource[0];
+    DWORD common = XBX_LE32(pResource[0]);
     if ((common & XBOX_D3DCOMMON_TYPE_MASK) != XBOX_D3DCOMMON_TYPE_TEXTURE) {
         fprintf(stderr, "[XBX] Not a texture resource (Common=0x%08X)\n", common);
         return NULL;
@@ -286,8 +300,8 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
 
     // Extract format and dimensions from Format DWORD
     // D3DPixelContainer layout: Common(+0), Data(+4), Lock(+8), Format(+12), Size(+16)
-    DWORD formatDW = pResource[3]; // Format field
-    DWORD sizeDW = pResource[4];   // Size field
+    DWORD formatDW = XBX_LE32(pResource[3]); // Format field
+    DWORD sizeDW = XBX_LE32(pResource[4]);   // Size field
 
     DWORD xboxFmt = (formatDW & XBOX_D3DFORMAT_FORMAT_MASK) >> XBOX_D3DFORMAT_FORMAT_SHIFT;
 
@@ -340,7 +354,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
                         break;
                     case XBOX_D3DFMT_LIN_R5G6B5: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 11) & 0x1F) * 255 / 31);
                         dst[1] = (BYTE)(((px >> 5) & 0x3F) * 255 / 63);
                         dst[2] = (BYTE)((px & 0x1F) * 255 / 31);
@@ -361,7 +375,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         break;
                     }
                     case XBOX_D3DFMT_LIN_X1R5G5B5: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 10) & 0x1F) * 255 / 31);
                         dst[1] = (BYTE)(((px >> 5) & 0x1F) * 255 / 31);
                         dst[2] = (BYTE)((px & 0x1F) * 255 / 31);
@@ -369,7 +383,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         break;
                     }
                     case XBOX_D3DFMT_LIN_A4R4G4B4: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 8) & 0xF) * 255 / 15);
                         dst[1] = (BYTE)(((px >> 4) & 0xF) * 255 / 15);
                         dst[2] = (BYTE)((px & 0xF) * 255 / 15);
@@ -418,7 +432,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
                         break;
                     case XBOX_D3DFMT_R5G6B5: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 11) & 0x1F) * 255 / 31);
                         dst[1] = (BYTE)(((px >> 5) & 0x3F) * 255 / 63);
                         dst[2] = (BYTE)((px & 0x1F) * 255 / 31);
@@ -426,7 +440,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         break;
                     }
                     case XBOX_D3DFMT_A4R4G4B4: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 8) & 0xF) * 255 / 15);
                         dst[1] = (BYTE)(((px >> 4) & 0xF) * 255 / 15);
                         dst[2] = (BYTE)((px & 0xF) * 255 / 15);
@@ -434,7 +448,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         break;
                     }
                     case XBOX_D3DFMT_A1R5G5B5: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 10) & 0x1F) * 255 / 31);
                         dst[1] = (BYTE)(((px >> 5) & 0x1F) * 255 / 31);
                         dst[2] = (BYTE)((px & 0x1F) * 255 / 31);
@@ -451,7 +465,7 @@ inline IDirect3DTexture8* XBX_ParseTexture(const BYTE* pbContent, int cbContent)
                         dst[0] = dst[1] = dst[2] = src[0]; dst[3] = src[0]; // luminance=alpha
                         break;
                     case XBOX_D3DFMT_X1R5G5B5: {
-                        WORD px = *(WORD*)src;
+                        WORD px = XBX_LE16(*(WORD*)src);
                         dst[0] = (BYTE)(((px >> 10) & 0x1F) * 255 / 31);
                         dst[1] = (BYTE)(((px >> 5) & 0x1F) * 255 / 31);
                         dst[2] = (BYTE)((px & 0x1F) * 255 / 31);

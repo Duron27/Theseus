@@ -43,7 +43,12 @@ static bgfx::ShaderHandle LoadShader(const char* name)
 	switch (bgfx::getRendererType()) {
 		case bgfx::RendererType::Direct3D11: sub = "dx11";  break;
 		case bgfx::RendererType::Metal:      sub = "metal"; break;
+#if defined(THESEUS_HOST_X360)
+		// Built with shaderc --define THESEUS_X360 (no integer bit operations).
+		case bgfx::RendererType::Vulkan:     sub = "spirv360"; break;
+#else
 		case bgfx::RendererType::Vulkan:     sub = "spirv"; break;
+#endif
 		case bgfx::RendererType::OpenGL:     sub = "glsl";  break;
 		case bgfx::RendererType::OpenGLES:   sub = "essl";  break;
 		default: break;

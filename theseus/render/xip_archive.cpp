@@ -10,6 +10,9 @@
 #include "theseus.h"
 #include "file_util.h"
 #include "xip_archive.h"
+#if defined(THESEUS_HOST_X360)
+#include "byteorder.h"   // the archive is little-endian; the 360 is not
+#endif
 #include "asset_loader.h"
 #ifndef _XBOX
 #include "xbx_texture.h"
@@ -631,7 +634,18 @@ bool CXipFile::Load()
 
 	m_file.SetFile(m_fileName, hFile);
 
+#if defined(THESEUS_HOST_X360)
+	if (XipReadExact(m_file, &m_header, sizeof(XIPHEADER)))
+	{
+		LEFix(m_header.m_magic); LEFix(m_header.m_dataStart);
+		LEFix(m_header.m_fileCount); LEFix(m_header.m_nameCount); LEFix(m_header.m_dataSize);
+	}
+	else
+		m_header.m_magic = 0;
+	if (m_header.m_magic != XIP_MAGIC)
+#else
 	if (!XipReadExact(m_file, &m_header, sizeof(XIPHEADER)) || m_header.m_magic != XIP_MAGIC)
+#endif
 	{
 		XipClose(m_file);
 		return false;
@@ -659,6 +673,17 @@ bool CXipFile::Load()
 		XipClose(m_file);
 		return false;
 	}
+#if defined(THESEUS_HOST_X360)
+	for (int i = 0; i < m_header.m_fileCount; i++)
+	{
+		FILEDATA& fd = m_filedata[i];
+		LEFix(fd.m_dataOffset); LEFix(fd.m_size); LEFix(fd.m_type); LEFix(fd.m_timestamp);
+	}
+	for (int i = 0; i < m_header.m_nameCount; i++)
+	{
+		LEFix(m_directory[i].m_fileDataIndex); LEFix(m_directory[i].m_nameOffset);
+	}
+#endif
 
 	if (!XipTablesValid(m_header, m_filedata, m_directory, m_names, cbNames))
 	{
@@ -954,6 +979,9 @@ void CXipFile::ReadIndexBuffer(int nFileIndex, int nBuffer)
 		return;
 	}
 	m_file.Read(pb, cb);
+#if defined(THESEUS_HOST_X360)
+	LEFix16Array(pb, cb);
+#endif
 	buf.m_indexBuffer->Unlock();
 
 	buf.m_indexCount = cb / (int)sizeof(WORD);
@@ -978,6 +1006,9 @@ void CXipFile::ReadVertexBuffer(int nFileIndex, int nBuffer)
 	DWORD fvf;
 	m_file.Read(&nVerts, sizeof(nVerts));
 	m_file.Read(&fvf, sizeof(fvf));
+#if defined(THESEUS_HOST_X360)
+	LEFix(nVerts); LEFix(fvf);
+#endif
 
 	const int cbVerts = (int)m_filedata[nFileIndex].m_size - 8;
 #ifdef _XBOX
@@ -1006,6 +1037,9 @@ void CXipFile::ReadVertexBuffer(int nFileIndex, int nBuffer)
 		return;
 	}
 	m_file.Read(pb, cbVerts);
+#if defined(THESEUS_HOST_X360)
+	LEFix32Array(pb, cbVerts);   // FVF vertices: floats and D3DCOLORs
+#endif
 	buf.m_vertexBuffer->Unlock();
 
 	buf.m_fvf = fvf;

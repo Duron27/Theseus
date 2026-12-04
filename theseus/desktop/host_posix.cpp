@@ -20,6 +20,8 @@
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/sysctl.h>
+#elif defined(__XSDK__)
+#include <xsdk/kernel.h>
 #else
 #include <sys/sysinfo.h>
 #endif
@@ -179,6 +181,17 @@ bool Host_MemoryStatus(uint64_t* totalBytes, uint64_t* availBytes) {
 		((int32_t (*)(size_t*))sceKernelAvailableFlexibleMemorySize)(&flex);
 		avail = (uint64_t)flex;
 		total = 5ull << 30;   // nominal; nothing uses it beyond "nonzero"
+	}
+#elif defined(__XSDK__)
+	// The title's share of the console's 512 MB, as the kernel counts it.
+	{
+		MM_QUERY_STATISTICS_RESULT st;
+		memset(&st, 0, sizeof st);
+		st.size = sizeof st;
+		if (MmQueryStatistics(&st) == 0) {
+			total = (uint64_t)st.total_physical_pages * 4096u;
+			avail = (uint64_t)st.title.available_pages * 4096u;
+		}
 	}
 #else
 	struct sysinfo si;
