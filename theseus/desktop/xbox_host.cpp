@@ -32,6 +32,14 @@ static char       s_path[256];
 static Uint32     s_quitAskedMs;     // when we asked the game to exit
 static Uint32     s_comboSinceMs;    // Back + Start held since
 static const Uint32 kComboHoldMs = 1500;
+#if !defined(THESEUS_HOST_X360) && !defined(__ORBIS__)
+// A key pressed and let go between two XboxHost_Frame samples never reached
+// the game: the shared buffer carries the held state only. Each key-down
+// event keeps its key pressed there for at least this long.
+#define XBOX_HOST_KEY_TAP 1
+static const Uint32 kKeyTapMs = 100;
+static Uint32     s_keyTapUntil[512];
+#endif
 
 // The last frame shown; dropped at every launch and return, so a new game
 // starts black instead of flashing the previous one until its first frame.
@@ -105,6 +113,10 @@ bool XboxHost_HandleEvent(const SDL_Event* ev)
 	switch (ev->type) {
 	case SDL_KEYDOWN:
 		if (ev->key.keysym.sym == SDLK_F7) AskQuit("F7");
+#if defined(XBOX_HOST_KEY_TAP)
+		if (!ev->key.repeat && (unsigned)ev->key.keysym.scancode < 512)
+			s_keyTapUntil[ev->key.keysym.scancode] = SDL_GetTicks() + kKeyTapMs;
+#endif
 		return true;
 	case SDL_KEYUP:
 	case SDL_TEXTINPUT:
@@ -136,8 +148,18 @@ void XboxHost_Frame()
 	bool focused = g_pSDLWindow && (SDL_GetWindowFlags(g_pSDLWindow) & SDL_WINDOW_INPUT_FOCUS);
 	int n = 0;
 	const Uint8* ks = SDL_GetKeyboardState(&n);
+#if defined(XBOX_HOST_KEY_TAP)
+	Uint32 tnow = SDL_GetTicks();
+	for (int i = 0; i < 512; i++) {
+		bool down = i < n && ks[i];
+		if (!down && s_keyTapUntil[i] && (Sint32)(s_keyTapUntil[i] - tnow) > 0) down = true;
+		else if (!down) s_keyTapUntil[i] = 0;
+		s_shm->keys[i] = (focused && i != SDL_SCANCODE_F7 && down) ? 1 : 0;
+	}
+#else
 	for (int i = 0; i < 512; i++)
 		s_shm->keys[i] = (focused && i < n && i != SDL_SCANCODE_F7) ? ks[i] : 0;
+#endif
 
 	// Back + Start held on any pad.
 	bool combo = false;
