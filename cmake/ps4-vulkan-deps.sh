@@ -10,6 +10,11 @@
 #   PS4_PORTLIBS       PacBrew PS4 portlibs prefix (required for glslang toolchain)
 #   CROSS_DIR          Base cross dir (default ~/cross)
 #   JOBS               Parallel jobs (default nproc)
+#   PS4_FORKS_OWNER    GitHub owner of the opengnm, opengnm-psbc and vulkan-ps4
+#                      forks (default Duron27; PS4-OpenGNM for upstream)
+#   PS4_FORKS_BRANCH   Their branch (default ps4-work). The driver's ps4-work
+#                      needs the matching opengnm-psbc API (vertex_attribs,
+#                      address32_hi): the three must come from the same set.
 set -eo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,6 +23,8 @@ OO_DIR="${OO_PS4_TOOLCHAIN:-$CROSS/openorbis}"
 PORTLIBS="${PS4_PORTLIBS:-$CROSS/ps4-portlibs}"
 VK_DIR="${1:-$CROSS/vulkan-ps4}"
 JOBS="${JOBS:-$(nproc)}"
+FORKS_OWNER="${PS4_FORKS_OWNER:-Duron27}"
+FORKS_BRANCH="${PS4_FORKS_BRANCH:-ps4-work}"
 GLSLANG_TAG=16.2.0
 
 export OO_PS4_TOOLCHAIN="$OO_DIR"
@@ -28,10 +35,10 @@ step() { echo; echo "=== $*"; }
 mkdir -p "$VK_DIR"
 
 clone_repo() {
-    local url="$1" dir="$2"
+    local url="$1" dir="$2" branch="${3:-}"
     if [[ ! -d "$dir/.git" ]]; then
-        step "Cloning $url -> $dir"
-        git clone --depth 1 "$url" "$dir"
+        step "Cloning $url ${branch:+($branch) }-> $dir"
+        git clone --depth 1 ${branch:+-b "$branch"} "$url" "$dir"
     fi
 }
 
@@ -39,9 +46,12 @@ clone_repo() {
 #   $VK_DIR/{opengnm,opengnm-psbc,vulkan-ps4,Vulkan-Headers,SPIRV-Headers}
 clone_repo "https://github.com/KhronosGroup/Vulkan-Headers.git" "$VK_DIR/Vulkan-Headers"
 clone_repo "https://github.com/KhronosGroup/SPIRV-Headers.git"  "$VK_DIR/SPIRV-Headers"
-clone_repo "https://github.com/PS4-OpenGNM/opengnm.git"         "$VK_DIR/opengnm"
-clone_repo "https://github.com/PS4-OpenGNM/opengnm-psbc.git"    "$VK_DIR/opengnm-psbc"
-clone_repo "https://github.com/PS4-OpenGNM/vulkan-ps4.git"      "$VK_DIR/vulkan-ps4"
+if [[ "$FORKS_OWNER" == "PS4-OpenGNM" && -z "${PS4_FORKS_BRANCH:-}" ]]; then
+    FORKS_BRANCH=""   # upstream: default branches
+fi
+clone_repo "https://github.com/$FORKS_OWNER/opengnm.git"      "$VK_DIR/opengnm"      "$FORKS_BRANCH"
+clone_repo "https://github.com/$FORKS_OWNER/opengnm-psbc.git" "$VK_DIR/opengnm-psbc" "$FORKS_BRANCH"
+clone_repo "https://github.com/$FORKS_OWNER/vulkan-ps4.git"   "$VK_DIR/vulkan-ps4"   "$FORKS_BRANCH"
 
 # 1. opengnm (Orbis firmware backend -> libopengnm.a)
 # make is incremental; always run it so source changes get built.
