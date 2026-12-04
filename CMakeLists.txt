@@ -25,15 +25,14 @@ option(TARGET_PS4     "Also build xbeloader and Theseus for PlayStation 4 (OpenO
 option(HOMEBREW_STORE "Put the latest Xbox Homebrew Store release in the HDD's Games folder" ON)
 option(HOMEBREW_STORE_UPDATE "Download the Homebrew Store again even when it is there" OFF)
 
-set(FORKS_OWNER "Duron27" CACHE STRING "GitHub owner of the xbeloader/xboxrecomp/xboxdashboard/xbox360 forks")
+set(FORKS_OWNER "Duron27" CACHE STRING "GitHub owner of the xbeloader/xboxrecomp/xboxdashboard forks")
 option(FORKS_HTTPS "Clone the forks over HTTPS instead of SSH (git@github.com, needs ssh-add)" OFF)
 option(FORKS_UPDATE "git pull the cloned forks at every configure" OFF)
 set(XBELOADER_BRANCH     "main"       CACHE STRING "xbeloader branch")
 set(XBOXRECOMP_BRANCH    "360os-work" CACHE STRING "xboxrecomp branch")
 set(XBOXDASHBOARD_BRANCH "360os-work" CACHE STRING "xboxdashboard branch")
-set(XBOX360_BRANCH       "main"       CACHE STRING "xbox360 branch")
 set(LOCAL_SOURCES "" CACHE PATH
-    "Copy the forks' working trees from this folder (holding xbeloader/, xboxrecomp/, xboxdashboard/, xbox360/) instead of cloning: uncommitted work included")
+    "Copy the forks' working trees from this folder (holding xbeloader/, xboxrecomp/, xboxdashboard/) instead of cloning: uncommitted work included")
 
 set(DIST_DIR "${CMAKE_BINARY_DIR}/dist" CACHE PATH "Where the finished programs go (linux/, win64/, xbox360/, ps4/)")
 set(XBOX_HDD_DIR "${DIST_DIR}/linux" CACHE PATH
@@ -68,7 +67,7 @@ find_package(Git REQUIRED)
 
 # ── Sources ──────────────────────────────────────────────────────────────
 # The forks sit side by side in out/src, the layout xbeloader expects
-# (../xboxrecomp, ../xbox360/core).
+# (../xboxrecomp; the x86 interpreter and JITs are in xbeloader/cpu).
 function(get_fork name branch)
     set(dir "${SRC}/${name}")
     if(LOCAL_SOURCES)
@@ -105,7 +104,6 @@ endfunction()
 get_fork(xbeloader     ${XBELOADER_BRANCH})
 get_fork(xboxrecomp    ${XBOXRECOMP_BRANCH})
 get_fork(xboxdashboard ${XBOXDASHBOARD_BRANCH})
-get_fork(xbox360       ${XBOX360_BRANCH})
 
 # Theseus's submodules (bgfx, bx, bimg, projectM), shallow.
 foreach(sm bx bimg bgfx projectm)
@@ -241,7 +239,7 @@ if(BUILD_360)
         BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-xsdk"
         DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
         CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
-                   -DCMAKE_TOOLCHAIN_FILE=${SRC}/xbox360/cmake/xeloader-toolchain.cmake
+                   -DCMAKE_TOOLCHAIN_FILE=${SRC}/xbeloader/cmake/xeloader-toolchain.cmake
                    -DOPENMW_XENON=${OPENMW_XENON}
                    -DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN}
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
