@@ -10,8 +10,8 @@ Steps, each skipped when already done:
      BinLoader (9090, enable it in GoldHEN settings; once per console boot).
      9090 is never probed: an empty connection uses up GoldHEN's one-shot
      BinLoader.
-  2. --pkg: install through Remote Package Installer (12800, open it on the
-     PS4 first). The installed copy of --title is removed first, since RPI
+  2. --pkg: install through Remote Package Installer (12800); the title is
+     closed and RPI brought to the front first. The installed copy of --title is removed first, since RPI
      refuses the same version (0x80990015).
   3. --title: kill it if running, launch it.
   4. --log: wait --wait seconds, then print the log's tail over FTP
@@ -24,6 +24,7 @@ import argparse
 import os
 import socket
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,15 +74,39 @@ def ensure_launcher(host, payloads):
     print("  " + ps4._launcher_cmd(host, "PING"))
 
 
-def install(host, pkg, title):
-    if not up(host, ps4.DEFAULT_RPI_PORT):
+def kill(host, title):
+    try:
+        print(f"  kill {title}: " + ps4._launcher_cmd(host, f"KILL {title}"))
+        time.sleep(2)
+    except OSError:
+        pass
+
+
+def install(host, pkg, title, rpi_title):
+    # RPI only answers in the foreground: close the title (it may sit
+    # crashed on screen) and bring RPI up through the launcher daemon.
+    if title:
+        kill(host, title)
+    if up(host, ps4.DEFAULT_LAUNCHER_PORT):
+        print(f"  open RPI: " + ps4._launcher_cmd(host, f"LAUNCH {rpi_title}"))
+        time.sleep(3)
+    if not wait_up(host, ps4.DEFAULT_RPI_PORT, 20):
         sys.exit(f"Remote Package Installer is not listening on {ps4.DEFAULT_RPI_PORT}:"
                  " open it on the PS4 and run again")
     print(f"installing {pkg}")
     args = {"pkg_path": pkg, "host": host, "serve_timeout_seconds": 300}
     if title:
         args["uninstall_title_id"] = title
-    reply = ps4.tool_rpi_install(args)
+    for attempt in (1, 2):
+        try:
+            reply = ps4.tool_rpi_install(args)
+            break
+        except (TimeoutError, OSError) as e:
+            if attempt == 2:
+                sys.exit(f"RPI did not answer: {e}")
+            print(f"  RPI did not answer ({e}), reopening it and retrying")
+            ps4._launcher_cmd(host, f"LAUNCH {rpi_title}")
+            time.sleep(5)
     print("  " + reply.replace("\n", "\n  "))
     if "FAILED" in reply:
         sys.exit(1)
@@ -91,11 +116,7 @@ def install(host, pkg, title):
 
 def launch(host, title):
     print(f"launching {title}")
-    try:
-        print("  kill: " + ps4._launcher_cmd(host, f"KILL {title}"))
-        time.sleep(2)
-    except OSError:
-        pass
+    kill(host, title)
     print("  " + ps4._launcher_cmd(host, f"LAUNCH {title}"))
 
 
@@ -117,6 +138,20 @@ def fetch_log(host, remote, save_dir, tail):
         print(line)
 
 
+def start_klog(host, seconds, save_dir):
+    """GoldHEN klog (3232) in the background: the driver's [vkps4] lines and
+    crash reports land there, not in the title's own log."""
+    os.makedirs(save_dir, exist_ok=True)
+    out = os.path.join(save_dir, time.strftime("%Y%m%d-%H%M%S-klog.log"))
+    if not up(host, ps4.DEFAULT_KLOG_PORT):
+        print(f"klog: port {ps4.DEFAULT_KLOG_PORT} down, not captured")
+        return None, None
+    t = threading.Thread(target=ps4.tool_klog_capture, daemon=True, args=({
+        "host": host, "duration_seconds": min(300, seconds), "out_path": out, "max_lines": 1},))
+    t.start()
+    return t, out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default=ps4.DEFAULT_HOST)
@@ -127,20 +162,29 @@ def main():
     ap.add_argument("--log", help="console log to read after launch, e.g. /data/xbeloader/xbeloader.log")
     ap.add_argument("--wait", type=float, default=30.0, help="seconds between launch and reading --log")
     ap.add_argument("--tail", type=int, default=60)
+    ap.add_argument("--no-klog", dest="klog", action="store_false",
+                    help="do not capture GoldHEN's kernel log during the run")
+    ap.add_argument("--rpi-title", default="FLTZ00003", help="Remote Package Installer's Title ID")
     ap.add_argument("--save-dir", default=os.path.join(HERE, "..", "out", "ps4-logs"))
     a = ap.parse_args()
 
     if not up(a.host, ps4.DEFAULT_FTP_PORT):
         sys.exit(f"PS4 FTP ({a.host}:{ps4.DEFAULT_FTP_PORT}) is down: is the PS4 on with GoldHEN running?")
-    if a.title:
+    if a.title or a.pkg:
         ensure_launcher(a.host, os.path.abspath(a.payloads))
     if a.pkg:
-        install(a.host, os.path.abspath(a.pkg), a.title)
+        install(a.host, os.path.abspath(a.pkg), a.title, a.rpi_title)
+    klog_thread = klog_out = None
     if a.title:
+        if a.klog:
+            klog_thread, klog_out = start_klog(a.host, a.wait + 5, os.path.abspath(a.save_dir))
         launch(a.host, a.title)
     if a.log:
         time.sleep(a.wait)
         fetch_log(a.host, a.log, os.path.abspath(a.save_dir), a.tail)
+    if klog_thread:
+        klog_thread.join(timeout=15)
+        print(f"--- klog saved {klog_out}")
 
 
 if __name__ == "__main__":
