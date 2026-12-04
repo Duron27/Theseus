@@ -320,6 +320,13 @@ if(TARGET_PS4)
     elseif(TARGET theseus_linux)
         add_dependencies(theseus_ps4 theseus_linux)
     endif()
+
+    # Dev-loop payloads: elfldr.bin (to GoldHEN BinLoader 9090) and the
+    # launcher daemon (to elfldr 9021), sent by tools/ps4_cycle.py.
+    add_custom_target(ps4_payloads ALL
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR}
+                ${TH}/cmake/ps4-payloads.sh ${DIST_PS4}/payloads
+        COMMENT "PS4 payloads (elfldr + launcher daemon)" USES_TERMINAL)
 endif()
 
 message(STATUS "")
