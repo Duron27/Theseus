@@ -28,5 +28,7 @@ make -C "$TH/build" desktop-ps4 -j"$JOBS" \
     OO_PS4_TOOLCHAIN="$OO_DIR" \
     PS4_PORTLIBS="$PORTLIBS" \
     PS4_VULKAN_DIR="$VK_DIR" \
+    ${PS4_LIBSMB2_DIR:+PS4_LIBSMB2_DIR="$PS4_LIBSMB2_DIR"} \
+    ${PS4_XBOXRECOMP_SRC:+PS4_XBOXRECOMP_SRC="$PS4_XBOXRECOMP_SRC"} \
     ${BUILDS_ROOT:+BUILDS_ROOT="$BUILDS_ROOT"}
 ls -lh "${BUILDS_ROOT:-$HOME/builds/theseus}/desktop-ps4/eboot.bin"

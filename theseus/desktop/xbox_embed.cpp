@@ -173,6 +173,70 @@ bool XboxEmbed_Launch(const char* spec)
 
 bool XboxEmbed_Available() { return true; }
 
+#elif defined(__ORBIS__)
+
+// The native loader (xbeloader/ps4native) can't share a process with this
+// app: the PS4 maps every eboot at 0x400000, inside the Xbox RAM the game must
+// see at its own addresses, and this one is far too big to leave out of it.
+// So the package carries the loader's small stub as /app0/xbeloader.bin (with
+// sce_module/libxbeloader.prx) and a launch switches the app over to it. The
+// game and settings go in xbeloader's hand-off, <loader dir>/launch.cfg
+// (xbeloader main.c ps4_take_handoff), and the loader switches back to
+// /app0/eboot.bin when the game ends.
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <orbis/SystemService.h>
+#include "xbox_vgames.h"
+
+static const char kLoader[] = "/app0/xbeloader.bin";
+static const char kLoaderDir[] = "/data/xbeloader";
+
+bool XboxEmbed_RunPending() { return false; }
+
+bool XboxEmbed_Launch(const char* spec)
+{
+	// Our launches are "<loader>" "<xbe>": the path is the second quoted part.
+	const char* q = spec ? strchr(spec, '"') : NULL;
+	q = q ? strchr(q + 1, '"') : NULL;          // end of the loader
+	q = q ? strchr(q + 1, '"') : NULL;          // start of the path
+	const char* e = q ? strchr(q + 1, '"') : NULL;
+	if (!q || !e || e == q + 1) {
+		fprintf(stderr, "[XboxEmbed] can't read a game path from %s\n", spec ? spec : "(null)");
+		return false;
+	}
+	std::string xbe(q + 1, e);
+	std::string path = std::string(kLoaderDir) + "/launch.cfg", tmp = path + ".tmp";
+	mkdir(kLoaderDir, 0777);
+	FILE* f = fopen(tmp.c_str(), "w");
+	if (!f) {
+		fprintf(stderr, "[XboxEmbed] can't write %s\n", tmp.c_str());
+		return false;
+	}
+	fprintf(f, "%s\nRECOMP_XBOX_ROOT=%s\nXBELOADER_SELF=%s\nXBELOADER_RETURN=/app0/eboot.bin\n",
+	        xbe.c_str(), XboxVGames_Root(), kLoader);
+	fclose(f);
+	if (rename(tmp.c_str(), path.c_str()) != 0) {
+		remove(tmp.c_str());
+		return false;
+	}
+	fprintf(stderr, "[XboxEmbed] launching %s in %s\n", xbe.c_str(), kLoader);
+	fflush(NULL);
+	sceSystemServiceLoadExec(kLoader, NULL);
+	// LoadExec doesn't return when it works.
+	fprintf(stderr, "[XboxEmbed] can't start %s\n", kLoader);
+	remove(path.c_str());
+	return false;
+}
+
+bool XboxEmbed_Available()
+{
+	struct stat st;
+	return stat(kLoader, &st) == 0;
+}
+
 #else
 
 bool XboxEmbed_RunPending() { return false; }

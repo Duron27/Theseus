@@ -3,6 +3,9 @@
 // certificate / $$XTIMAGE bitmap. Used by the desktop title scanner.
 
 #include "xiso.h"
+#ifdef THESEUS_HAVE_SMB
+#include "platform/host_smb.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -183,15 +186,54 @@ static uint8_t* DecodeDXT1(const uint8_t* dxtData, int width, int height)
 // ---------------------------------------------------------------------------
 
 // Read bytes from ISO at a given byte offset
-static bool IsoRead(FILE* fp, uint64_t offset, void* buf, size_t size)
+// Where an image's bytes come from: a file, or (THESEUS_HAVE_SMB, the PS4)
+// an smb:// share read over the network (xboxrecomp platform/host_smb.c).
+struct IsoSrc {
+    FILE* fp;
+#ifdef THESEUS_HAVE_SMB
+    HsmbFile* smb;
+#endif
+};
+
+static bool IsoOpen(IsoSrc* src, const char* path)
 {
-    if (fseeko(fp, (off_t)offset, SEEK_SET) != 0) return false;
-    return fread(buf, 1, size, fp) == size;
+    memset(src, 0, sizeof(*src));
+#ifdef THESEUS_HAVE_SMB
+    if (hsmb_is_url(path)) return (src->smb = hsmb_open(path)) != NULL;
+#endif
+    return (src->fp = fopen(path, "rb")) != NULL;
+}
+
+static void IsoClose(IsoSrc* src)
+{
+#ifdef THESEUS_HAVE_SMB
+    if (src->smb) hsmb_close(src->smb);
+#endif
+    if (src->fp) fclose(src->fp);
+}
+
+static uint64_t IsoSize(IsoSrc* src)
+{
+#ifdef THESEUS_HAVE_SMB
+    if (src->smb) return hsmb_size(src->smb);
+#endif
+    if (fseek(src->fp, 0, SEEK_END) != 0) return 0;
+    long n = ftell(src->fp);
+    return n > 0 ? (uint64_t)n : 0;
+}
+
+static bool IsoRead(IsoSrc* src, uint64_t offset, void* buf, size_t size)
+{
+#ifdef THESEUS_HAVE_SMB
+    if (src->smb) return hsmb_pread(src->smb, buf, size, offset) == (int64_t)size;
+#endif
+    if (fseeko(src->fp, (off_t)offset, SEEK_SET) != 0) return false;
+    return fread(buf, 1, size, src->fp) == size;
 }
 
 // Find "default.xbe" in an XISO directory table
 // Returns the file's start sector and size, or false if not found
-static bool FindDefaultXbe(FILE* fp, uint64_t dirOffset, uint32_t dirSize,
+static bool FindDefaultXbe(IsoSrc* fp, uint64_t dirOffset, uint32_t dirSize,
                            uint64_t* outFileOffset, uint32_t* outFileSize)
 {
     uint8_t* dirBuf = (uint8_t*)malloc(dirSize);
@@ -266,7 +308,7 @@ static bool FindDefaultXbe(FILE* fp, uint64_t dirOffset, uint32_t dirSize,
 
 // Title name, title id and $$XTIMAGE of the XBE at xbeOffset in fp: an
 // ISO's default.xbe or, at offset 0, a loose one.
-static bool ReadXbeTitle(FILE* fp, uint64_t xbeOffset, uint32_t xbeSize, XisoTitleInfo& info)
+static bool ReadXbeTitle(IsoSrc* fp, uint64_t xbeOffset, uint32_t xbeSize, XisoTitleInfo& info)
 {
     // Read XBE header (first 256KB should be plenty)
     uint32_t headerReadSize = 256 * 1024;
@@ -379,8 +421,9 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     XisoTitleInfo info;
     memset(&info, 0, sizeof(info));
 
-    FILE* fp = fopen(isoPath, "rb");
-    if (!fp) return info;
+    IsoSrc src;
+    if (!IsoOpen(&src, isoPath)) return info;
+    IsoSrc* fp = &src;
 
     // Volume descriptor at sector 32 (byte offset 0x10000)
     uint64_t volDescOffset = (uint64_t)XISO_VOLUME_SECTOR * XISO_SECTOR_SIZE;
@@ -406,7 +449,7 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     }
 
     if (!foundRoot) {
-        fclose(fp);
+        IsoClose(fp);
         return info;
     }
 
@@ -416,13 +459,13 @@ XisoTitleInfo XisoGetTitleInfo(const char* isoPath)
     uint64_t rootDirOffset = base + (uint64_t)rootDirSector * XISO_SECTOR_SIZE;
 
     if (!FindDefaultXbe(fp, rootDirOffset, rootDirSize, &xbeOffset, &xbeSize)) {
-        fclose(fp);
+        IsoClose(fp);
         return info;
     }
     xbeOffset += base;
 
     ReadXbeTitle(fp, xbeOffset, xbeSize, info);
-    fclose(fp);
+    IsoClose(fp);
     return info;
 }
 
@@ -430,15 +473,12 @@ XisoTitleInfo XbeGetTitleInfo(const char* xbePath)
 {
     XisoTitleInfo info;
     memset(&info, 0, sizeof(info));
-    FILE* fp = fopen(xbePath, "rb");
-    if (!fp) return info;
-    uint32_t size = 0;
-    if (fseek(fp, 0, SEEK_END) == 0) {
-        long n = ftell(fp);
-        if (n > 0) size = (uint32_t)n;
-    }
-    if (size) ReadXbeTitle(fp, 0, size, info);
-    fclose(fp);
+    IsoSrc src;
+    if (!IsoOpen(&src, xbePath)) return info;
+    uint64_t n = IsoSize(&src);
+    uint32_t size = n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)n;
+    if (size) ReadXbeTitle(&src, 0, size, info);
+    IsoClose(&src);
     return info;
 }
 

@@ -21,6 +21,9 @@
 // under its category within a poll.
 
 #include "xbox_embed.h"
+#ifdef THESEUS_HAVE_SMB
+#include "platform/host_smb.h"
+#endif
 #include "xbox_vgames.h"
 #include "virtual_games.h"
 #include "app_paths.h"
@@ -127,6 +130,20 @@ static std::string ResolveShare(const char* in)
 #else
 	bool url = !strncasecmp(in, "smb://", 6);
 	if (!url && !(in[0] == '\\' && in[1] == '\\')) return in;
+#ifdef THESEUS_HAVE_SMB
+	// Read over the network as is (host_posix.cpp), nothing to mount. The
+	// login is in <Xbox root>/System/smb.cfg ("server user password"), the
+	// file xbeloader reads too.
+	if (url) {
+		static bool credsSet;
+		if (!credsSet) {
+			std::string cf = std::string(Plat_UserDataDir()) + "/System/smb.cfg";
+			hsmb_set_credentials_file(cf.c_str());
+			credsSet = true;
+		}
+		return in;
+	}
+#endif
 	static std::string s_in, s_out;
 	if (s_in == in) return s_out;
 
@@ -269,12 +286,24 @@ const char* XboxVGames_Folder()
 
 static bool IsFile(const char* p)
 {
+#ifdef THESEUS_HAVE_SMB
+	if (hsmb_is_url(p)) {
+		HostFileInfo fi;
+		return Host_Stat(p, &fi) && !(fi.attrs & HOST_ATTR_DIR);
+	}
+#endif
 	struct stat st;
 	return stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
 static long long MTime(const char* p)
 {
+#ifdef THESEUS_HAVE_SMB
+	if (hsmb_is_url(p)) {
+		HostFileInfo fi;
+		return Host_Stat(p, &fi) ? (long long)fi.mtime : 0;
+	}
+#endif
 	struct stat st;
 	return stat(p, &st) == 0 ? (long long)st.st_mtime : 0;
 }
@@ -466,7 +495,10 @@ static std::string Signature(const char* root, const std::string& loader, const 
 	return sig;
 }
 
-static void Inject(const std::string& loader, const std::vector<FoundXbe>& found)
+// pre: title info already read for each of found (in order), taken over
+// here; NULL reads it now.
+static void Inject(const std::string& loader, const std::vector<FoundXbe>& found,
+                   std::vector<XisoTitleInfo>* pre = NULL)
 {
 	VGames_Load();
 	ClearOurs();
@@ -479,9 +511,12 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 	}
 
 	int added = 0;
-	for (const FoundXbe& f : found) {
+	size_t i = 0;
+	for (; i < found.size(); i++) {
+		const FoundXbe& f = found[i];
 		bool iso = IsIsoName(f.xbe.c_str());
-		XisoTitleInfo ti = iso ? XisoGetTitleInfo(f.xbe.c_str()) : XbeGetTitleInfo(f.xbe.c_str());
+		XisoTitleInfo ti = pre && i < pre->size() ? (*pre)[i]
+		                 : iso ? XisoGetTitleInfo(f.xbe.c_str()) : XbeGetTitleInfo(f.xbe.c_str());
 		std::string name = FolderSafeName(ti.valid && ti.titleName[0] ? ti.titleName : f.folder.c_str());
 		if (name.empty()) name = FolderSafeName(f.folder.c_str());
 		if (name.empty()) name = "Xbox Game";
@@ -513,16 +548,173 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 		XisoFreeTitleInfo(&ti);
 		added++;
 	}
+	if (pre)   // what a full DB left unused
+		for (size_t k = i + 1; k < pre->size(); k++) XisoFreeTitleInfo(&(*pre)[k]);
 	g_vgames.generation++;
 	fprintf(stderr, "[Xbox] %d titles from %s and the virtual HDD %s, launched with %s\n",
 	        added, XboxVGames_Folder(), HddRoot().c_str(), loader.c_str());
 }
+
+#ifdef THESEUS_HAVE_SMB
+// A games folder on a share (the PS4 reads smb:// itself, host_posix.cpp) is
+// scanned on a thread of its own: every listing, stat and title read is a
+// network round trip, and done on the main thread they held the dashboard at
+// the boot video. The main loop takes the finished scan and lists it.
+#define XBOX_SHARE_POLL_MS 30000
+struct ShareScan {
+	std::string root, loader, lastSig, sig;
+	std::vector<FoundXbe> found;
+	std::vector<XisoTitleInfo> info;     // read only when the list changed
+	bool changed = false;
+};
+static SDL_atomic_t s_shareBusy;
+
+// The last share scan, kept on the console: listed at once on the next start
+// while the share is scanned again behind it, so the games are there without
+// the wait (the connection and the title reads take ~10 s). One game a line:
+// xbe, dir, folder, mtime, category, title id, valid, title name, by tabs.
+static std::string ShareCachePath()
+{
+	return std::string(Plat_UserDataDir()) + "/System/xbox-share.cache";
+}
+
+static void ShareCacheSave(const std::string& root, const std::string& loader,
+                           const std::vector<FoundXbe>& found, const std::vector<XisoTitleInfo>& info)
+{
+	std::string path = ShareCachePath(), tmp = path + ".tmp";
+	FILE* f = fopen(tmp.c_str(), "w");
+	if (!f) return;
+	fprintf(f, "%s\t%s\n", root.c_str(), loader.c_str());
+	for (size_t i = 0; i < found.size(); i++) {
+		const FoundXbe& x = found[i];
+		const XisoTitleInfo* t = i < info.size() ? &info[i] : NULL;
+		fprintf(f, "%s\t%s\t%s\t%lld\t%s\t%08X\t%d\t%s\n", x.xbe.c_str(), x.dir.c_str(),
+		        x.folder.c_str(), x.mtime, x.category.c_str(), t ? t->titleId : 0u,
+		        t && t->valid ? 1 : 0, t ? t->titleName : "");
+	}
+	fclose(f);
+	rename(tmp.c_str(), path.c_str());
+}
+
+// Whether the cache is for this folder and loader; fills found and info.
+static bool ShareCacheLoad(const std::string& root, const std::string& loader,
+                           std::vector<FoundXbe>& found, std::vector<XisoTitleInfo>& info)
+{
+	FILE* f = fopen(ShareCachePath().c_str(), "r");
+	if (!f) return false;
+	char line[4096];
+	auto fields = [](char* l, std::vector<std::string>& out) {
+		l[strcspn(l, "\r\n")] = 0;
+		out.clear();
+		for (char* p = l;;) {
+			char* t = strchr(p, '\t');
+			if (t) *t = 0;
+			out.push_back(p);
+			if (!t) break;
+			p = t + 1;
+		}
+	};
+	std::vector<std::string> v;
+	bool ok = fgets(line, sizeof(line), f) != NULL;
+	if (ok) { fields(line, v); ok = v.size() == 2 && v[0] == root && v[1] == loader; }
+	while (ok && fgets(line, sizeof(line), f)) {
+		fields(line, v);
+		if (v.size() != 8) continue;
+		FoundXbe x;
+		x.xbe = v[0]; x.dir = v[1]; x.folder = v[2];
+		x.mtime = strtoll(v[3].c_str(), NULL, 10);
+		x.category = v[4];
+		XisoTitleInfo t;
+		memset(&t, 0, sizeof(t));
+		t.titleId = (uint32_t)strtoul(v[5].c_str(), NULL, 16);
+		t.valid = v[6] == "1";
+		snprintf(t.titleName, sizeof(t.titleName), "%s", v[7].c_str());
+		found.push_back(x);
+		info.push_back(t);
+	}
+	fclose(f);
+	return ok && !found.empty();
+}
+static SDL_mutex* s_shareLock;
+static ShareScan* s_shareDone;
+
+static int ShareScanThread(void* p)
+{
+	ShareScan* a = (ShareScan*)p;
+	Uint32 t0 = SDL_GetTicks();
+	Scan(a->root.c_str(), a->found);
+	ScanHdd(a->found);
+	a->sig = Signature(a->root.c_str(), a->loader, a->found);
+	a->changed = a->sig != a->lastSig;
+	if (a->changed && !a->loader.empty())
+		for (const FoundXbe& f : a->found)
+			a->info.push_back(IsIsoName(f.xbe.c_str()) ? XisoGetTitleInfo(f.xbe.c_str())
+			                                           : XbeGetTitleInfo(f.xbe.c_str()));
+	if (a->changed)
+		fprintf(stderr, "[Xbox] scanned %s: %d games in %u ms\n", a->root.c_str(),
+		        (int)a->found.size(), (unsigned)(SDL_GetTicks() - t0));
+	SDL_LockMutex(s_shareLock);
+	s_shareDone = a;
+	SDL_UnlockMutex(s_shareLock);
+	SDL_AtomicSet(&s_shareBusy, 0);
+	return 0;
+}
+
+static void ShareScanStart(const char* root, const std::string& loader)
+{
+	if (!s_shareLock) s_shareLock = SDL_CreateMutex();
+	if (!SDL_AtomicCAS(&s_shareBusy, 0, 1)) return;
+	ShareScan* a = new ShareScan;
+	a->root = root;
+	a->loader = loader;
+	a->lastSig = s_lastSignature;
+	SDL_Thread* t = SDL_CreateThread(ShareScanThread, "xbox-share-scan", a);
+	if (!t) {
+		delete a;
+		SDL_AtomicSet(&s_shareBusy, 0);
+		return;
+	}
+	SDL_DetachThread(t);
+}
+
+static void ShareScanTake()
+{
+	if (!s_shareLock) return;
+	SDL_LockMutex(s_shareLock);
+	ShareScan* a = s_shareDone;
+	s_shareDone = NULL;
+	SDL_UnlockMutex(s_shareLock);
+	if (!a) return;
+	if (a->changed) {
+		s_lastSignature = a->sig;
+		if (!a->loader.empty()) ShareCacheSave(a->root, a->loader, a->found, a->info);
+		Inject(a->loader, a->found, &a->info);
+	}
+	delete a;
+}
+#endif
 
 void XboxVGames_Sync()
 {
 	ExportRoot();
 	const char* root = XboxVGames_Folder();
 	if (!s_xboxGamesDir[0]) Plat_MkdirP(root);   // the default folder, so there is somewhere to put games
+#ifdef THESEUS_HAVE_SMB
+	if (hsmb_is_url(root)) {
+		// The last scan's list now; the scan below replaces it only if the
+		// share changed.
+		std::string loader = LoaderPath();
+		std::vector<FoundXbe> found;
+		std::vector<XisoTitleInfo> info;
+		if (s_lastSignature.empty() && ShareCacheLoad(root, loader, found, info)) {
+			s_lastSignature = Signature(root, loader, found);
+			fprintf(stderr, "[Xbox] %d games from the last scan of %s\n", (int)found.size(), root);
+			Inject(loader, found, &info);
+		}
+		ShareScanStart(root, loader);
+		return;
+	}
+#endif
 	std::vector<FoundXbe> found;
 	Scan(root, found);
 	ScanHdd(found);
@@ -535,6 +727,16 @@ void XboxVGames_Poll()
 {
 	static Uint32 last = 0;
 	Uint32 now = SDL_GetTicks();
+#ifdef THESEUS_HAVE_SMB
+	ShareScanTake();
+	if (hsmb_is_url(XboxVGames_Folder())) {
+		if (last && now - last < XBOX_SHARE_POLL_MS) return;
+		last = now;
+		ExportRoot();
+		ShareScanStart(XboxVGames_Folder(), LoaderPath());
+		return;
+	}
+#endif
 	if (last && now - last < XBOX_POLL_MS) return;
 	last = now;
 	ExportRoot();   // the setting may have changed

@@ -1742,9 +1742,21 @@ PS4_XBE_LIBS = \
 	$(PS4_VULKAN_DIR)/glslang-ps4/lib/libglslang-default-resource-limits.a
 endif
 
+# smb:// games folders read over the network (the console has no desktop to
+# mount a share): xboxrecomp's platform/host_smb.c over libsmb2. Both set by
+# the superbuild (cmake/theseus-ps4.sh); unset, shares stay unsupported.
+PS4_LIBSMB2_DIR    ?=
+PS4_XBOXRECOMP_SRC ?=
+ifneq ($(and $(PS4_LIBSMB2_DIR),$(PS4_XBOXRECOMP_SRC)),)
+PS4_CFLAGS += -DTHESEUS_HAVE_SMB=1 -I$(PS4_XBOXRECOMP_SRC)
+PS4_SMB_OBJ  = $(PS4_DIR)/host_smb.o
+PS4_SMB_LIBS = $(PS4_SMB_OBJ) $(PS4_LIBSMB2_DIR)/lib/libsmb2.a -lSceRandom
+endif
+
 PS4_LIBS = \
 	-Wl,--start-group \
 	$(PS4_XBE_LIBS) \
+	$(PS4_SMB_LIBS) \
 	$(PS4_BGFX_BUILD_DIR)/libbgfxRelease.a \
 	$(PS4_BGFX_BUILD_DIR)/libbxRelease.a \
 	$(PS4_BGFX_BUILD_DIR)/libbimgRelease.a \
@@ -1795,7 +1807,16 @@ $(PS4_CRT_OBJ): $(THESEUS_SRC)/desktop/ps4_crt1.c
 		-D__ORBIS__ -DORBIS -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include \
 		-w -c -o $@ $<
 
-$(PS4_ELF): $(PS4_CRT_OBJ) $(PS4_OBJS) $(PS4_LINK_DEPS)
+ifneq ($(PS4_SMB_OBJ),)
+$(PS4_SMB_OBJ): $(PS4_XBOXRECOMP_SRC)/platform/host_smb.c $(PS4_XBOXRECOMP_SRC)/platform/host_smb.h
+	@mkdir -p $(dir $@)
+	$(PS4_CC) --target=x86_64-pc-freebsd12-elf -march=btver2 -O2 -fPIC -funwind-tables \
+		-D__ORBIS__ -DORBIS -D__BSD_VISIBLE -DRECOMP_HAVE_SMB2 -isysroot $(OO_PS4_TOOLCHAIN) \
+		-isystem $(OO_PS4_TOOLCHAIN)/include -I$(PS4_LIBSMB2_DIR)/include \
+		-c -o $@ $<
+endif
+
+$(PS4_ELF): $(PS4_CRT_OBJ) $(PS4_OBJS) $(PS4_LINK_DEPS) $(PS4_SMB_OBJ)
 	@mkdir -p $(PS4_DIR)
 	$(PS4_CXX) $(PS4_LDFLAGS) -o $@ $(PS4_OBJS) $(PS4_LIBS)
 

@@ -1,0 +1,40 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8090449..ff2360f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -253,10 +253,9 @@ endif()
+     elseif(PS4)
+       list(APPEND core_DEPENDS SceSysmodule SceRandom)
+       add_definitions(-DPS4_PLATFORM)
+-      set(CMAKE_C_FLAGS "-funwind-tables")
+-      #-fuse-init-array -emit-llvm broken...
+-      set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS}")    
+-      add_compile_options("${CMAKE_C_FLAGS}")
++      add_compile_options(-funwind-tables)
++      # glibc spellings, used directly; OpenOrbis musl names them __bswap16/32/64.
++      add_definitions(-D__bswap_16=__builtin_bswap16 -D__bswap_32=__builtin_bswap32 -D__bswap_64=__builtin_bswap64)
+     elseif(EE)
+       add_definitions(-DNEED_BE64TOH -DNEED_POLL -DNEED_WRITEV -DNEED_READV -DNEED_GETLOGIN_R)
+       if(EE AND PS2RPC)
+diff --git a/lib/socket.c b/lib/socket.c
+index d2e2442..c2013e1 100644
+--- a/lib/socket.c
++++ b/lib/socket.c
+@@ -1643,6 +1643,17 @@ set_nonblocking(t_socket fd)
+          * stays blocking. */
+         int one = 1;
+         net_ioctl(fd, FIONBIO, &one);
++#elif defined(PS4_PLATFORM)
++        /* The console's socket layer takes non-blocking mode as its own
++         * SO_NBIO option (0x1200) or the BSD FIONBIO ioctl; the
++         * fcntl(O_NONBLOCK) alone left the socket blocking, and the
++         * first read past the reply waited forever. */
++        unsigned v;
++        int one = 1;
++        setsockopt(fd, SOL_SOCKET, 0x1200, &one, sizeof one);
++        ioctl(fd, 0x8004667e /* FIONBIO, _IOW('f', 126, int) */, &one);
++        v = fcntl(fd, F_GETFL, 0);
++        fcntl(fd, F_SETFL, v | O_NONBLOCK);
+ #else
+         unsigned v;
+         v = fcntl(fd, F_GETFL, 0);

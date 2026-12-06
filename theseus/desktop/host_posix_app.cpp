@@ -142,25 +142,21 @@ void Host_ConsoleOrLog(const char* logPath) {
 	// PS4: stdout/stderr go straight to the log file. fds 1 and 2 can't be
 	// replaced here (dup2 is refused), and writing to the console device
 	// behind them can block for good when its reader stalls -- startup hung
-	// in whichever thread printed first. So the stdio streams themselves are
-	// pointed at the log; they sit in RELRO, made writable just for the swap.
+	// in whichever thread printed first. Swapping the stdout/stderr
+	// pointers did nothing: the console's libc (OpenOrbis musl) writes
+	// through its own copies and never re-reads them, so the log stayed
+	// empty. Each FILE's descriptor is replaced instead -- musl keeps it at
+	// offset 0x78 (as xbeloader's main.c does). The log's own descriptor,
+	// not a dup(): dup wasn't dependable here either, and a failed one left
+	// the streams on fd -1, every line lost.
 	if (s_logFd >= 0) {
-		FILE* lf = fdopen(dup(s_logFd), "a");
-		uintptr_t a = (uintptr_t)&stdout, b = (uintptr_t)&stderr;
-		uintptr_t pg = (a < b ? a : b) & ~(uintptr_t)0x3FFF;
-		size_t span = (a > b ? a : b) + sizeof(FILE*) - pg;
-		if (lf && mprotect((void*)pg, span, PROT_READ | PROT_WRITE) == 0) {
-			fflush(stdout);
-			fflush(stderr);
-			*(FILE**)&stdout = lf;
-			*(FILE**)&stderr = lf;
-			mprotect((void*)pg, span, PROT_READ);
-			setvbuf(lf, NULL, _IOLBF, 0);
-		} else {
-			char msg[160];
-			snprintf(msg, sizeof(msg), "[PS4] can't point stdio at the log (errno %d)\n", errno);
-			sceKernelDebugOutText(0, msg);
-		}
+		fflush(stdout);
+		fflush(stderr);
+		*(int*)((char*)stdout + 0x78) = s_logFd;
+		*(int*)((char*)stderr + 0x78) = s_logFd;
+		setvbuf(stdout, NULL, _IOLBF, 0);
+		setvbuf(stderr, NULL, _IONBF, 0);
+		fprintf(stderr, "[PS4] log open\n");
 	}
 	return;
 #endif

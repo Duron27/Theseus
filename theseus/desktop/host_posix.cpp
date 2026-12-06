@@ -17,6 +17,11 @@
 #ifdef __ORBIS__
 #include <orbis/libkernel.h>
 #endif
+#ifdef THESEUS_HAVE_SMB
+// smb:// folders and files read over the network (the PS4 has no desktop to
+// mount a share): xboxrecomp platform/host_smb.c.
+#include "platform/host_smb.h"
+#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/sysctl.h>
@@ -42,6 +47,20 @@ bool Host_RemoveDir(const char* path)  { return rmdir(path) == 0; }
 bool Host_RemoveFile(const char* path) { return remove(path) == 0; }
 
 bool Host_Stat(const char* path, HostFileInfo* out) {
+#ifdef THESEUS_HAVE_SMB
+	if (hsmb_is_url(path)) {
+		uint64_t size;
+		int isDir;
+		int64_t mtime;
+		if (hsmb_stat(path, &size, &isDir, &mtime) != 0) return false;
+		if (out) {
+			out->attrs = isDir ? HOST_ATTR_DIR : 0;
+			out->size  = size;
+			out->mtime = mtime;
+		}
+		return true;
+	}
+#endif
 	struct stat st;
 	if (stat(path, &st) != 0) return false;
 	if (out) FillInfo(st, out);
@@ -109,9 +128,23 @@ int64_t Host_Seek(FILE* f, int64_t offset, int whence) {
 struct HostDir {
 	DIR* d;
 	char path[512];
+#ifdef THESEUS_HAVE_SMB
+	HsmbDir* smb;
+#endif
 };
 
 HostDir* Host_OpenDir(const char* path) {
+#ifdef THESEUS_HAVE_SMB
+	if (hsmb_is_url(path)) {
+		HsmbDir* sd = hsmb_opendir(path);
+		if (!sd) return NULL;
+		HostDir* dir = (HostDir*)calloc(1, sizeof(HostDir));
+		if (!dir) { hsmb_closedir(sd); return NULL; }
+		dir->smb = sd;
+		snprintf(dir->path, sizeof(dir->path), "%s", path);
+		return dir;
+	}
+#endif
 	DIR* d = opendir(path);
 	if (!d) return NULL;
 	HostDir* dir = (HostDir*)calloc(1, sizeof(HostDir));
@@ -123,6 +156,19 @@ HostDir* Host_OpenDir(const char* path) {
 
 bool Host_ReadDir(HostDir* dir, char* name, size_t nameSize, HostFileInfo* info) {
 	if (!dir) return false;
+#ifdef THESEUS_HAVE_SMB
+	if (dir->smb) {
+		int isDir;
+		if (!hsmb_readdir(dir->smb, name, nameSize, &isDir)) return false;
+		if (info) {
+			memset(info, 0, sizeof(*info));
+			char full[768];
+			snprintf(full, sizeof(full), "%s/%s", dir->path, name);
+			Host_Stat(full, info);
+		}
+		return true;
+	}
+#endif
 	struct dirent* e = readdir(dir->d);
 	if (!e) return false;
 	snprintf(name, nameSize, "%s", e->d_name);
@@ -137,6 +183,14 @@ bool Host_ReadDir(HostDir* dir, char* name, size_t nameSize, HostFileInfo* info)
 
 bool Host_ReadDirType(HostDir* dir, char* name, size_t nameSize, bool* isDir) {
 	if (!dir) return false;
+#ifdef THESEUS_HAVE_SMB
+	if (dir->smb) {
+		int d = 0;
+		if (!hsmb_readdir(dir->smb, name, nameSize, &d)) return false;
+		*isDir = d != 0;
+		return true;
+	}
+#endif
 	struct dirent* e;
 	while ((e = readdir(dir->d)) != NULL) {
 		if (e->d_type == DT_DIR)      *isDir = true;
@@ -157,6 +211,9 @@ bool Host_ReadDirType(HostDir* dir, char* name, size_t nameSize, bool* isDir) {
 
 void Host_CloseDir(HostDir* dir) {
 	if (!dir) return;
+#ifdef THESEUS_HAVE_SMB
+	if (dir->smb) { hsmb_closedir(dir->smb); free(dir); return; }
+#endif
 	closedir(dir->d);
 	free(dir);
 }

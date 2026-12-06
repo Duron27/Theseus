@@ -294,6 +294,15 @@ if(TARGET_PS4)
         DEPENDS ps4_toolchain
         COMMENT "PS4 Vulkan 1.0 stack (PS4-OpenGNM/vulkan-ps4 + opengnm + opengnm-psbc + glslang)" USES_TERMINAL)
 
+    # libsmb2, so games are read off an SMB share on the console.
+    set(PS4_LIBSMB2_DIR "${CROSS_DIR}/ps4-libsmb2")
+    add_custom_target(ps4_libsmb2
+        COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR}
+                OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN} PS4_PORTLIBS=${PS4_PORTLIBS}
+                ${TH}/cmake/ps4-libsmb2.sh ${PS4_LIBSMB2_DIR}
+        DEPENDS ps4_toolchain
+        COMMENT "libsmb2 for PS4 (SMB shares)" USES_TERMINAL)
+
     # What the package holds. Native: a stub eboot that loads the loader
     # from sce_module/libxbeloader.prx (xbeloader/ps4native). Interpreter:
     # one eboot.
@@ -320,6 +329,7 @@ if(TARGET_PS4)
                    -DPS4_VULKAN_DIR=${PS4_VULKAN_DIR}
                    -Dglslang_DIR=${PS4_VULKAN_DIR}/glslang-ps4/lib/cmake/glslang
                    -DXBELOADER_PS4_NATIVE=${PS4_NATIVE}
+                   -DXBOXRECOMP_LIBSMB2_DIR=${PS4_LIBSMB2_DIR}
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
         INSTALL_COMMAND ${CMAKE_COMMAND} -E rm -rf ${DIST_PS4}/xbeloader
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/xbeloader
@@ -329,25 +339,41 @@ if(TARGET_PS4)
                         ${DIST_PS4}/xbeloader ${DIST_PS4}/xbeloader.pkg
                         "xbeloader" "XBEL00001" "IV0000-XBEL00001_00-XBELOADERPS40000"
                         ${TH}/build/icon.png
-        DEPENDS ps4_vulkan_deps
+        DEPENDS ps4_vulkan_deps ps4_libsmb2
         BUILD_ALWAYS ON
         USES_TERMINAL_BUILD ON)
+
+    # Theseus's package carries the loader: games run in it, not in Theseus
+    # (desktop/xbox_embed.cpp). Native: its stub eboot as xbeloader.bin and
+    # its module; Theseus switches to the stub to start a game.
+    if(PS4_NATIVE)
+        set(_ps4_th_loader
+            COMMAND ${CMAKE_COMMAND} -E copy ${DIST_PS4}/xbeloader/eboot.bin ${DIST_PS4}/theseus/xbeloader.bin
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/theseus/sce_module
+            COMMAND ${CMAKE_COMMAND} -E copy ${DIST_PS4}/xbeloader/sce_module/libxbeloader.prx
+                    ${DIST_PS4}/theseus/sce_module/libxbeloader.prx)
+    else()
+        set(_ps4_th_loader "")
+    endif()
 
     add_custom_target(theseus_ps4 ALL
         COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR} THESEUS_DIR=${TH}
                 OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
                 PS4_PORTLIBS=${PS4_PORTLIBS}
                 PS4_VULKAN_DIR=${PS4_VULKAN_DIR}
+                PS4_LIBSMB2_DIR=${PS4_LIBSMB2_DIR}
+                PS4_XBOXRECOMP_SRC=${SRC}/xboxrecomp/src
                 JOBS=${NPROC}
                 BUILDS_ROOT=${CMAKE_BINARY_DIR}/theseus
                 ${TH}/cmake/theseus-ps4.sh
         COMMAND ${TH}/cmake/allinone/stage-theseus.sh ${CMAKE_BINARY_DIR}/theseus/desktop-ps4 ${DIST_PS4}/theseus
+        ${_ps4_th_loader}
         COMMAND ${CMAKE_COMMAND} -E env OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
                 ${TH}/cmake/ps4-make-pkg.sh
                 ${DIST_PS4}/theseus ${DIST_PS4}/theseus.pkg
                 "Theseus" "THES00001" "IV0000-THES00001_00-THESEUSPS4000000"
                 ${TH}/build/icon.png
-        DEPENDS ps4_vulkan_deps
+        DEPENDS ps4_vulkan_deps ps4_libsmb2 xbeloader_ps4
         COMMENT "Theseus (PlayStation 4)" USES_TERMINAL)
     if(TARGET theseus_win64)
         add_dependencies(theseus_ps4 theseus_win64)
