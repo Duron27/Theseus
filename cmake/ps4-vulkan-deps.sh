@@ -54,8 +54,11 @@ clone_repo "https://github.com/$FORKS_OWNER/opengnm-psbc.git" "$VK_DIR/opengnm-p
 clone_repo "https://github.com/$FORKS_OWNER/vulkan-ps4.git"   "$VK_DIR/vulkan-ps4"   "$FORKS_BRANCH"
 
 # 1. opengnm (Orbis firmware backend -> libopengnm.a)
-# make is incremental; always run it so source changes get built.
-if true; then
+# Its `lib` rule recompiles every file each time (and a new .a relinks the
+# loader), so it runs only when a source or header is newer than the library.
+if [[ ! -f "$VK_DIR/opengnm/libopengnm.a" ]] || \
+   [[ -n "$(find "$VK_DIR/opengnm/src" "$VK_DIR/opengnm/include" \( -name '*.c' -o -name '*.h' \) \
+            -newer "$VK_DIR/opengnm/libopengnm.a" -print -quit)" ]]; then
     step "Building opengnm (Orbis)"
     [[ -f "$VK_DIR/opengnm/config.mak" ]] || cp "$VK_DIR/opengnm/config.orbis.mak" "$VK_DIR/opengnm/config.mak"
     make -C "$VK_DIR/opengnm" -j"$JOBS" CC=clang AR=llvm-ar LD=ld.lld lib

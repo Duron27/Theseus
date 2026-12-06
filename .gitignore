@@ -73,3 +73,7 @@ xips-source/*.xip
 
 # Machine-local build settings (paths to retail XBEs)
 build/local.mk
+
+# The all-in-one build directory and Python caches
+/out/
+__pycache__/

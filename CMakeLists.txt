@@ -53,6 +53,9 @@ set(PS4_PORTLIBS "${CROSS_DIR}/ps4-portlibs" CACHE PATH
     "PacBrew PS4 OpenOrbis portlibs (SDL2, SDL2_mixer, libmpv, ffmpeg, curl; auto-downloaded, TARGET_PS4)")
 set(PS4_VULKAN_DIR "${CROSS_DIR}/vulkan-ps4" CACHE PATH
     "PS4-OpenGNM/vulkan-ps4 + opengnm + opengnm-psbc + glslang workspace (auto-downloaded and built, TARGET_PS4)")
+option(PS4_NATIVE "PS4 xbeloader runs titles natively (flat model, PRX behind a stub eboot) instead of the interpreter" ON)
+set(PS4_HOST "" CACHE STRING
+    "PS4 address for the ps4_run_* targets (install + launch over GoldHEN/RPI); empty: ps4_cycle.py's default")
 
 set(SRC  "${CMAKE_BINARY_DIR}/src")
 set(TH   "${CMAKE_CURRENT_SOURCE_DIR}")          # this Theseus checkout
@@ -104,6 +107,21 @@ endfunction()
 get_fork(xbeloader     ${XBELOADER_BRANCH})
 get_fork(xboxrecomp    ${XBOXRECOMP_BRANCH})
 get_fork(xboxdashboard ${XBOXDASHBOARD_BRANCH})
+
+# LOCAL_SOURCES: copy the working trees again at every build, not only at
+# configure, so an edit there is built by a plain `cmake --build out`.
+# rsync keeps the times: ninja recompiles only what changed.
+if(LOCAL_SOURCES)
+    set(_sync_cmds "")
+    foreach(name xbeloader xboxrecomp xboxdashboard)
+        list(APPEND _sync_cmds COMMAND ${RSYNC} -a --delete
+             --exclude=/.git --exclude=/bin/ --exclude=/build/ --exclude=/build-*/
+             --exclude=/install-*/
+             "${LOCAL_SOURCES}/${name}/" "${SRC}/${name}/")
+    endforeach()
+    add_custom_target(local_sources ${_sync_cmds}
+        COMMENT "Copying the working trees from ${LOCAL_SOURCES}")
+endif()
 
 # Theseus's submodules (bgfx, bx, bimg, projectM), shallow.
 foreach(sm bx bimg bgfx projectm)
@@ -276,6 +294,20 @@ if(TARGET_PS4)
         DEPENDS ps4_toolchain
         COMMENT "PS4 Vulkan 1.0 stack (PS4-OpenGNM/vulkan-ps4 + opengnm + opengnm-psbc + glslang)" USES_TERMINAL)
 
+    # What the package holds. Native: a stub eboot that loads the loader
+    # from sce_module/libxbeloader.prx (xbeloader/ps4native). Interpreter:
+    # one eboot.
+    if(PS4_NATIVE)
+        set(_ps4_xbl_stage
+            COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/ps4native/eboot.bin ${DIST_PS4}/xbeloader/eboot.bin
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/xbeloader/sce_module
+            COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/ps4native/sce_module/libxbeloader.prx
+                    ${DIST_PS4}/xbeloader/sce_module/libxbeloader.prx)
+    else()
+        set(_ps4_xbl_stage
+            COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/eboot.bin ${DIST_PS4}/xbeloader/eboot.bin)
+    endif()
+
     ExternalProject_Add(xbeloader_ps4
         SOURCE_DIR "${SRC}/xbeloader"
         BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-ps4"
@@ -287,9 +319,11 @@ if(TARGET_PS4)
                    -DPS4_PORTLIBS=${PS4_PORTLIBS}
                    -DPS4_VULKAN_DIR=${PS4_VULKAN_DIR}
                    -Dglslang_DIR=${PS4_VULKAN_DIR}/glslang-ps4/lib/cmake/glslang
+                   -DXBELOADER_PS4_NATIVE=${PS4_NATIVE}
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/xbeloader
-                COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/eboot.bin ${DIST_PS4}/xbeloader/eboot.bin
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E rm -rf ${DIST_PS4}/xbeloader
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_PS4}/xbeloader
+                ${_ps4_xbl_stage}
                 COMMAND ${CMAKE_COMMAND} -E env OO_PS4_TOOLCHAIN=${OO_PS4_TOOLCHAIN}
                         ${TH}/cmake/ps4-make-pkg.sh
                         ${DIST_PS4}/xbeloader ${DIST_PS4}/xbeloader.pkg
@@ -321,12 +355,43 @@ if(TARGET_PS4)
         add_dependencies(theseus_ps4 theseus_linux)
     endif()
 
+    # Install and launch on the console (GoldHEN BinLoader on, Remote Package
+    # Installer installed): cmake --build out --target ps4_run_xbeloader.
+    # Not part of the default build.
+    if(PS4_HOST)
+        set(_ps4_host --host ${PS4_HOST})
+    else()
+        set(_ps4_host "")
+    endif()
+    add_custom_target(ps4_run_xbeloader
+        COMMAND python3 ${TH}/tools/ps4_cycle.py ${_ps4_host}
+                --payloads ${DIST_PS4}/payloads --pkg ${DIST_PS4}/xbeloader.pkg
+                --title XBEL00001 --log /data/xbeloader/xbeloader.log --wait 45
+                --save-dir ${CMAKE_BINARY_DIR}/ps4-logs
+        DEPENDS xbeloader_ps4 ps4_payloads
+        COMMENT "Install + launch xbeloader on the PS4" USES_TERMINAL)
+    add_custom_target(ps4_run_theseus
+        COMMAND python3 ${TH}/tools/ps4_cycle.py ${_ps4_host}
+                --payloads ${DIST_PS4}/payloads --pkg ${DIST_PS4}/theseus.pkg
+                --title THES00001 --wait 45 --save-dir ${CMAKE_BINARY_DIR}/ps4-logs
+        DEPENDS theseus_ps4 ps4_payloads
+        COMMENT "Install + launch Theseus on the PS4" USES_TERMINAL)
+
     # Dev-loop payloads: elfldr.bin (to GoldHEN BinLoader 9090) and the
     # launcher daemon (to elfldr 9021), sent by tools/ps4_cycle.py.
     add_custom_target(ps4_payloads ALL
         COMMAND ${CMAKE_COMMAND} -E env CROSS_DIR=${CROSS_DIR}
                 ${TH}/cmake/ps4-payloads.sh ${DIST_PS4}/payloads
         COMMENT "PS4 payloads (elfldr + launcher daemon)" USES_TERMINAL)
+endif()
+
+if(TARGET local_sources)
+    foreach(t xbeloader_linux theseus_linux xbeloader_win64 theseus_win64 xeloader_360
+              xbeloader_ps4 theseus_ps4)
+        if(TARGET ${t})
+            add_dependencies(${t} local_sources)
+        endif()
+    endforeach()
 endif()
 
 message(STATUS "")
