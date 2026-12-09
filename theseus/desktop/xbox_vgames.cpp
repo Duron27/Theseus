@@ -46,6 +46,7 @@
 extern char** environ;
 #endif
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,7 @@ struct FoundXbe {
 	std::string folder;   // top-level folder name, the fallback display name
 	long long mtime;
 	std::string category; // launcher category; empty = Games
+	bool local = false;   // on this PC (<root>/Games or the virtual HDD), not the share
 };
 
 // Launch lines we injected, so a rescan removes exactly ours.
@@ -453,6 +455,7 @@ static void ScanHdd(std::vector<FoundXbe>& out)
 			Scan((pdir + "/" + cat).c_str(), in);
 			for (FoundXbe& f : in) {
 				f.category = CategoryFor(cat);
+				f.local = true;
 				out.push_back(f);
 			}
 		}
@@ -468,7 +471,9 @@ static void ScanRootGames(const std::string& games, std::vector<FoundXbe>& out)
 	if (!s_xboxGamesDir[0]) return;   // <root>/Games is already the games folder
 	std::string local = std::string(XboxVGames_Root()) + "/Games";
 	if (local == games) return;
+	size_t first = out.size();
 	Scan(local.c_str(), out);
+	for (size_t k = first; k < out.size(); k++) out[k].local = true;
 #else
 	(void)games; (void)out;
 #endif
@@ -525,13 +530,38 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 		return;
 	}
 
+	// Every title's info first, so a share copy of a game that is also on
+	// this PC can be left out: the local one loads faster.
+	std::vector<XisoTitleInfo> infos;
+	if (pre) infos.swap(*pre);
+	for (size_t k = infos.size(); k < found.size(); k++)
+		infos.push_back(IsIsoName(found[k].xbe.c_str()) ? XisoGetTitleInfo(found[k].xbe.c_str())
+		                                                : XbeGetTitleInfo(found[k].xbe.c_str()));
+	std::vector<bool> skip(found.size(), false);
+#if !defined(__ORBIS__) && !defined(__XSDK__)
+	{
+		std::vector<uint32_t> localIds;
+		for (size_t k = 0; k < found.size(); k++)
+			if (found[k].local && infos[k].valid && infos[k].titleId)
+				localIds.push_back(infos[k].titleId);
+		int skipped = 0;
+		for (size_t k = 0; k < found.size(); k++)
+			if (!found[k].local && infos[k].valid && infos[k].titleId
+			    && std::find(localIds.begin(), localIds.end(), infos[k].titleId) != localIds.end()) {
+				skip[k] = true;
+				skipped++;
+			}
+		if (skipped)
+			fprintf(stderr, "[Xbox] %d share titles also on this PC: the local copy is listed\n", skipped);
+	}
+#endif
+
 	int added = 0;
 	size_t i = 0;
 	for (; i < found.size(); i++) {
 		const FoundXbe& f = found[i];
-		bool iso = IsIsoName(f.xbe.c_str());
-		XisoTitleInfo ti = pre && i < pre->size() ? (*pre)[i]
-		                 : iso ? XisoGetTitleInfo(f.xbe.c_str()) : XbeGetTitleInfo(f.xbe.c_str());
+		XisoTitleInfo& ti = infos[i];
+		if (skip[i]) { XisoFreeTitleInfo(&ti); continue; }
 		std::string name = FolderSafeName(ti.valid && ti.titleName[0] ? ti.titleName : f.folder.c_str());
 		if (name.empty()) name = FolderSafeName(f.folder.c_str());
 		if (name.empty()) name = "Xbox Game";
@@ -563,8 +593,8 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 		XisoFreeTitleInfo(&ti);
 		added++;
 	}
-	if (pre)   // what a full DB left unused
-		for (size_t k = i + 1; k < pre->size(); k++) XisoFreeTitleInfo(&(*pre)[k]);
+	// What a full DB left unused.
+	for (size_t k = i + 1; k < infos.size(); k++) XisoFreeTitleInfo(&infos[k]);
 	g_vgames.generation++;
 	fprintf(stderr, "[Xbox] %d titles from %s and the virtual HDD %s, launched with %s\n",
 	        added, XboxVGames_Folder(), HddRoot().c_str(), loader.c_str());
@@ -639,6 +669,7 @@ static bool ShareCacheLoad(const std::string& root, const std::string& loader,
 		x.xbe = v[0]; x.dir = v[1]; x.folder = v[2];
 		x.mtime = strtoll(v[3].c_str(), NULL, 10);
 		x.category = v[4];
+		x.local = x.xbe.compare(0, root.size(), root) != 0;   // not under the share
 		XisoTitleInfo t;
 		memset(&t, 0, sizeof(t));
 		t.titleId = (uint32_t)strtoul(v[5].c_str(), NULL, 16);
