@@ -280,6 +280,11 @@ static void ExportRoot()
 #else
 	setenv("RECOMP_XBOX_ROOT", root, 1);
 #endif
+#if defined(__linux__) && !defined(__ORBIS__) && !defined(__XSDK__)
+	// Theseus's own Library (its E: layout: Games, Applications, ...) is
+	// the title's H: drive, so a homebrew store can install straight into it.
+	setenv("RECOMP_DRIVE_H", AppPath_Tree("Library"), 1);
+#endif
 }
 
 const char* XboxVGames_Folder()
@@ -467,6 +472,21 @@ static void ScanHdd(std::vector<FoundXbe>& out)
 			}
 		}
 	}
+#if defined(__linux__) && !defined(__ORBIS__) && !defined(__XSDK__)
+	// H:, Theseus's Library: only its category folders (the rest of it is
+	// media caches and saves).
+	static const char* libCats[] = { "Games", "Applications", "Apps", "Homebrew", "Emulators", "Dashboards" };
+	std::string lib = AppPath_Tree("Library");
+	for (const char* cat : libCats) {
+		std::vector<FoundXbe> in;
+		Scan((lib + "/" + cat).c_str(), in);
+		for (FoundXbe& f : in) {
+			f.category = CategoryFor(cat);
+			f.local = true;
+			out.push_back(f);
+		}
+	}
+#endif
 }
 
 // Desktop: when XboxGamesDir points somewhere else (a share), <root>/Games
