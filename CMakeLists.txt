@@ -31,6 +31,8 @@ option(FORKS_UPDATE "git pull the cloned forks at every configure" OFF)
 set(XBELOADER_BRANCH     "main"       CACHE STRING "xbeloader branch")
 set(XBOXRECOMP_BRANCH    "360os-work" CACHE STRING "xboxrecomp branch")
 set(XBOXDASHBOARD_BRANCH "360os-work" CACHE STRING "xboxdashboard branch")
+set(XENOSWORKS_FORKS_OWNER "Duron27" CACHE STRING
+    "GitHub owner of the xsdk and vulkan4xenon forks (BUILD_360); xenosworks for upstream")
 set(LOCAL_SOURCES "" CACHE PATH
     "Copy the forks' working trees from this folder (holding xbeloader/, xboxrecomp/, xboxdashboard/) instead of cloning: uncommitted work included")
 
@@ -230,17 +232,20 @@ endif()
 if(BUILD_360)
     # The xenosworks SDK and console libraries, at the branches openmw-xenon uses.
     set(XW "${SRC}/xenosworks")
-    foreach(spec "xsdk:main" "vulkan4xenon:main" "SDL-xenon:xenon" "glslang-xenon:xenon")
+    # xsdk and vulkan4xenon come from the forks (they carry the 360 fixes).
+    foreach(spec "${XENOSWORKS_FORKS_OWNER}:xsdk:main" "${XENOSWORKS_FORKS_OWNER}:vulkan4xenon:main"
+                 "xenosworks:SDL-xenon:xenon" "xenosworks:glslang-xenon:xenon")
         string(REPLACE ":" ";" spec "${spec}")
-        list(GET spec 0 repo)
-        list(GET spec 1 branch)
+        list(GET spec 0 owner)
+        list(GET spec 1 repo)
+        list(GET spec 2 branch)
         if(NOT EXISTS "${XW}/${repo}/.git")
-            message(STATUS "xenosworks/${repo}: cloning (${branch})")
+            message(STATUS "${owner}/${repo}: cloning (${branch})")
             execute_process(COMMAND ${GIT_EXECUTABLE} clone --branch ${branch}
-                                    https://github.com/xenosworks/${repo}.git "${XW}/${repo}"
+                                    https://github.com/${owner}/${repo}.git "${XW}/${repo}"
                             RESULT_VARIABLE rc)
             if(NOT rc EQUAL 0)
-                message(FATAL_ERROR "xenosworks/${repo}: clone failed")
+                message(FATAL_ERROR "${owner}/${repo}: clone failed")
             endif()
         endif()
     endforeach()
