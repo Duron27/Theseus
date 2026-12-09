@@ -459,6 +459,21 @@ static void ScanHdd(std::vector<FoundXbe>& out)
 	}
 }
 
+// Desktop: when XboxGamesDir points somewhere else (a share), <root>/Games
+// is still scanned too, so titles kept on the local disk (the Homebrew
+// Store the superbuild installs there) stay in the list.
+static void ScanRootGames(const std::string& games, std::vector<FoundXbe>& out)
+{
+#if !defined(__ORBIS__) && !defined(__XSDK__)
+	if (!s_xboxGamesDir[0]) return;   // <root>/Games is already the games folder
+	std::string local = std::string(XboxVGames_Root()) + "/Games";
+	if (local == games) return;
+	Scan(local.c_str(), out);
+#else
+	(void)games; (void)out;
+#endif
+}
+
 // The name is also the virtual folder E:\Games\<name>, so no path or drive
 // separators, and unique, or two games would share one folder.
 static std::string FolderSafeName(const char* in)
@@ -644,6 +659,7 @@ static int ShareScanThread(void* p)
 	Uint32 t0 = SDL_GetTicks();
 	Scan(a->root.c_str(), a->found);
 	ScanHdd(a->found);
+	ScanRootGames(a->root, a->found);
 	a->sig = Signature(a->root.c_str(), a->loader, a->found);
 	a->changed = a->sig != a->lastSig;
 	if (a->changed && !a->loader.empty())
@@ -718,6 +734,7 @@ void XboxVGames_Sync()
 	std::vector<FoundXbe> found;
 	Scan(root, found);
 	ScanHdd(found);
+	ScanRootGames(root, found);
 	std::string loader = LoaderPath();
 	s_lastSignature = Signature(root, loader, found);
 	Inject(loader, found);
@@ -744,6 +761,7 @@ void XboxVGames_Poll()
 	std::vector<FoundXbe> found;
 	Scan(root, found);
 	ScanHdd(found);
+	ScanRootGames(root, found);
 	std::string loader = LoaderPath();
 	std::string sig = Signature(root, loader, found);
 	if (sig == s_lastSignature) return;
