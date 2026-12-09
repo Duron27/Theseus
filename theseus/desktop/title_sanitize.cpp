@@ -106,7 +106,7 @@ static void TrimInPlace(char* s) {
 }
 
 // Collapse runs of whitespace into a single space so titles like
-// "Halo  :  Combat   Evolved" come out as "Halo : Combat Evolved".
+// "Some  :  Game   Title" come out as "Some : Game Title".
 static void CollapseSpaces(char* s) {
 	if (!s) return;
 	char* w = s;

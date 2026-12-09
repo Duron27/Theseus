@@ -571,7 +571,7 @@ static char Initial(const char* name)
     return (c >= 'A' && c <= 'Z') ? c : '#';
 }
 
-// Case blind, so "halo" finds "Halo 2".
+// Case blind, so "racer" finds "Super Racer 2".
 static bool NameHas(const char* name, const std::string& part)
 {
     size_t n = strlen(name);
@@ -892,7 +892,7 @@ static void Build()
     }
     case GV_LIBRARY: {
         Caption("Find");
-        Add("Search by Name", "", "Type part of a name. \"halo\" finds Halo 2.", GA_SEARCH);
+        Add("Search by Name", "", "Type part of a name. \"racer\" finds Super Racer 2.", GA_SEARCH);
         Add("Find a Game", "", "Pick the first letter, then the game.", GA_VIEW, GV_LETTERS);
         Caption("Your lists");
         char n[32];
@@ -1706,7 +1706,7 @@ static void Select()
         EditOpen(ED_JELLYFIN, 0, "Jellyfin Server", Jellyfin_GetServerUrl(), 500, false, "Like 192.168.1.20:8096");
         break;
     case GA_SEARCH:
-        EditOpen(ED_SEARCH, 0, "Search by Name", g.search, 60, false, "Part of a name, like halo");
+        EditOpen(ED_SEARCH, 0, "Search by Name", g.search, 60, false, "Part of a name, like racer");
         break;
     case GA_NEWCOLL:
         EditOpen(ED_COLLECTION, 0, "New Collection", "", VGAMES_COLLECTION_NAME_MAX, false, "Its name, like Weekend");
