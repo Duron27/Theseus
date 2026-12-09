@@ -302,6 +302,9 @@ static const char* SettingHelp(const SettingDef& d)
         { "HideDuplicateGames",  "A game in Steam and ES-DE shows once: Steam first, then yours, then ES-DE." },
         { "Rumble",              "A short buzz when the guide can't do what you asked." },
         { "ButtonStyle",         "The buttons the guide shows. Match the Pad follows the pad you used last." },
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+        { "XboxRunWith",         "xbeloader runs every game here. xemu runs disc images (.iso) when it is installed; game folders still use xbeloader." },
+#endif
         { "XboxRenderScale",     "Draws Xbox games at this multiple of 640x480, then smooths it down. 4x is sharpest." },
         { "XboxRenderer",        "Vulkan uses your graphics card. Software is slow; only for testing." },
         { "XboxAnisotropic",     "Sharper textures on floors and walls seen at an angle." },
@@ -367,6 +370,9 @@ static const char* const kGamesRows[] = {
     "#Title Maker tabs", "ShowSteamTab", "ShowRetroArchTab", "ShowEsdeTab", NULL,
 };
 static const char* const kXboxRows[] = {
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+    "#Emulator", "XboxRunWith",
+#endif
     "#Graphics", "XboxRenderScale", "XboxRenderer", "XboxAnisotropic", "XboxFXAA", "XboxWidescreen", "XboxProgressive",
     "#Window", "XboxInWindow", "XboxVSync", "XboxFullscreen", "XboxWindowScale", "XboxMangoHud",
     "#Sound and controls", "XboxAudio", "XboxRumble", "XboxKeyboardPad", "XboxMouseLook", "XboxMouseSens", "XboxInvertY",

@@ -6,6 +6,7 @@
 #   cmake -B out -DTARGET_WINDOWS=ON    # also the Windows .exe files
 #   cmake -B out -DBUILD_360=ON         # also xeloader.xex for the Xbox 360
 #   cmake -B out -DTARGET_PS4=ON        # also xbeloader + Theseus for PlayStation 4 (OpenOrbis + vulkan-ps4)
+#   cmake -B out -DBUILD_XEMU=OFF       # without xemu (on by default for Linux)
 #
 # (Not `cmake -B build`: build/ is Theseus's own Makefile.) See ALLINONE.md.
 cmake_minimum_required(VERSION 3.20)
@@ -24,6 +25,8 @@ option(BUILD_360      "Also build xeloader.xex for the Xbox 360 (xsdk toolchain)
 option(TARGET_PS4     "Also build xbeloader and Theseus for PlayStation 4 (OpenOrbis + PS4-OpenGNM/vulkan-ps4)" OFF)
 option(HOMEBREW_STORE "Put the latest Xbox Homebrew Store release in the HDD's Games folder" ON)
 option(HOMEBREW_STORE_UPDATE "Download the Homebrew Store again even when it is there" OFF)
+option(BUILD_XEMU "Build xemu from source and put it beside Theseus (dist/linux/xemu), for Run Games With: xemu" ON)
+set(XEMU_TAG "v0.8.140" CACHE STRING "xemu release tag to build (BUILD_XEMU)")
 
 set(FORKS_OWNER "Duron27" CACHE STRING "GitHub owner of the xbeloader/xboxrecomp/xboxdashboard forks")
 option(FORKS_HTTPS "Clone the forks over HTTPS instead of SSH (git@github.com, needs ssh-add)" OFF)
@@ -152,6 +155,47 @@ endif()
 
 # ── Linux ────────────────────────────────────────────────────────────────
 if(TARGET_LINUX)
+    # xemu, built from its release tag with its own build.sh, into
+    # dist/linux/xemu/ where Theseus looks first. Needs its build packages
+    # (Fedora: SDL2 epoxy gtk3 libpcap libsamplerate openssl glib2 pixman
+    # libslirp libcurl -devel, meson, ninja). Built once; to rebuild, delete
+    # out/src/xemu/dist or change XEMU_TAG.
+    if(BUILD_XEMU)
+        set(XEMU_SRC "${SRC}/xemu")
+        if(NOT EXISTS "${XEMU_SRC}/.git")
+            message(STATUS "xemu: cloning ${XEMU_TAG}")
+            execute_process(COMMAND ${GIT_EXECUTABLE} clone --depth 1 --branch ${XEMU_TAG}
+                                    https://github.com/xemu-project/xemu.git "${XEMU_SRC}"
+                            RESULT_VARIABLE rc)
+            if(NOT rc EQUAL 0)
+                message(FATAL_ERROR "xemu: git clone of ${XEMU_TAG} failed")
+            endif()
+        else()
+            execute_process(COMMAND ${GIT_EXECUTABLE} -C "${XEMU_SRC}" describe --tags --exact-match
+                            OUTPUT_VARIABLE _xemu_at OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(NOT _xemu_at STREQUAL XEMU_TAG)
+                message(STATUS "xemu: switching ${_xemu_at} -> ${XEMU_TAG}")
+                execute_process(COMMAND ${GIT_EXECUTABLE} -C "${XEMU_SRC}" fetch --depth 1 origin tag ${XEMU_TAG})
+                execute_process(COMMAND ${GIT_EXECUTABLE} -C "${XEMU_SRC}" checkout -q -f ${XEMU_TAG})
+                file(REMOVE_RECURSE "${XEMU_SRC}/dist")
+            endif()
+        endif()
+        # A system glslang (Fedora's static libglslang.a) links without the
+        # SPIRV-Tools it needs: always use the copy in xemu's subprojects,
+        # its own fallback.
+        add_custom_command(OUTPUT "${XEMU_SRC}/dist/xemu"
+            COMMAND ${CMAKE_COMMAND} -DXEMU_SRC=${XEMU_SRC} -P ${TH}/cmake/allinone/xemu-patch.cmake
+            COMMAND ./build.sh -j${NPROC}
+            WORKING_DIRECTORY "${XEMU_SRC}"
+            COMMENT "xemu ${XEMU_TAG}" USES_TERMINAL)
+        add_custom_target(xemu_linux ALL
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_LINUX}/xemu
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XEMU_SRC}/dist/xemu ${XEMU_SRC}/dist/LICENSE.txt
+                    ${DIST_LINUX}/xemu/
+            DEPENDS "${XEMU_SRC}/dist/xemu"
+            COMMENT "xemu -> ${DIST_LINUX}/xemu")
+    endif()
+
     # xbeloader writes its programs into its own bin/.
     ExternalProject_Add(xbeloader_linux
         SOURCE_DIR "${SRC}/xbeloader"

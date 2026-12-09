@@ -42,6 +42,7 @@ struct XboxEmuSettings {
 	int   clock;         // 0 Xbox 733 MHz, 1 host
 	int   mangohud;      // 0 off, else MangoHud preset (1 FPS, 2 bar, 4 detailed)
 	char  extra[512];    // NAME=VALUE ... passed through
+	int   runner;        // 0 xbeloader, 1 xemu (disc images only; desktop)
 };
 extern XboxEmuSettings g_xboxEmu;
 

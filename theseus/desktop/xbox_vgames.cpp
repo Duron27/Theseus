@@ -29,6 +29,10 @@
 #include "app_paths.h"
 #include "xiso.h"
 #include "host.h"
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+#include "launchers/xemu.h"
+extern char s_xemuPath[512];
+#endif
 
 #include <SDL.h>
 #include <stdio.h>
@@ -74,6 +78,9 @@ struct FoundXbe {
 
 // Launch lines we injected, so a rescan removes exactly ours.
 static std::vector<std::string> s_ourLaunches;
+// Disc images handed to xemu instead: removed on a rescan like ours, but
+// not drawn in the dashboard's window, which is xbeloader's.
+static std::vector<std::string> s_xemuLaunches;
 static std::string s_lastSignature;
 
 // The Xbox root: one folder holding the whole console, so the same tree
@@ -502,14 +509,17 @@ static void ClearOurs()
 		if (!g.valid || !g.transient) continue;
 		for (const std::string& l : s_ourLaunches)
 			if (l == g.launch) { g.valid = false; break; }
+		for (const std::string& l : s_xemuLaunches)
+			if (g.valid && l == g.launch) { g.valid = false; break; }
 	}
 	s_ourLaunches.clear();
+	s_xemuLaunches.clear();
 	VGames_Compact();
 }
 
 static std::string Signature(const char* root, const std::string& loader, const std::vector<FoundXbe>& found)
 {
-	std::string sig = std::string(root) + "|" + loader;
+	std::string sig = std::string(root) + "|" + loader + "|" + std::to_string(g_xboxEmu.runner);
 	for (const FoundXbe& f : found)
 		sig += "|" + f.xbe + "@" + std::to_string(f.mtime);
 	return sig;
@@ -556,6 +566,16 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 	}
 #endif
 
+	// Disc images go to xemu when that is the choice and xemu is there.
+	bool xemu = false;
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+	if (g_xboxEmu.runner == 1) {
+		char found[1024];
+		xemu = s_xemuPath[0] || Xemu_Find(found, sizeof(found)) || Xemu_FlatpakInstalled();
+		if (!xemu) fprintf(stderr, "[Xbox] Run Games With is xemu, but xemu isn't installed: using xbeloader\n");
+	}
+#endif
+
 	int added = 0;
 	size_t i = 0;
 	for (; i < found.size(); i++) {
@@ -573,6 +593,14 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 		snprintf(titleID, sizeof(titleID), "%08X", ti.valid ? ti.titleId : 0u);
 
 		std::string launch = "\"" + loader + "\" \"" + f.xbe + "\"";
+		bool byXemu = false;
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+		char xl[sizeof(((VirtualGame*)0)->launch)];
+		if (xemu && IsIsoName(f.xbe.c_str()) && Xemu_IsoLaunch(f.xbe.c_str(), xl, sizeof(xl))) {
+			launch = xl;
+			byXemu = true;
+		}
+#endif
 		int idx = VGames_Add(unique.c_str(), titleID, launch.c_str(), "E",
 		                     f.category.empty() ? XBOX_CATEGORY : f.category.c_str());
 		if (idx < 0) { XisoFreeTitleInfo(&ti); fprintf(stderr, "[Xbox] games DB full\n"); break; }
@@ -580,7 +608,7 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 		g.transient = true;
 		snprintf(g.workdir, sizeof(g.workdir), "%s", f.dir.c_str());
 		VGames_ApplyLiveMarks(idx);
-		s_ourLaunches.push_back(launch);
+		(byXemu ? s_xemuLaunches : s_ourLaunches).push_back(launch);
 
 		// The XBE's own title image, where the icon redirect looks for it.
 		if (ti.titleImageRGBA && ti.titleId) {

@@ -14,6 +14,7 @@
 
 #include "platform.h"
 #include "host.h"
+#include "app_paths.h"
 
 extern char s_xemuPath[512];
 
@@ -82,7 +83,7 @@ bool Claims(const char* spec) {
 bool Build(const char* spec, char* outCmd, size_t outSize) {
 	const char* rest = AfterBareXemu(spec);
 	char found[1024];
-	if (!rest || Emu_OnPath(kExe, found, sizeof(found))) return false;
+	if (!rest) return false;   // Xemu_Find: the bundled xemu, then PATH, then installs
 	int n;
 	if (Xemu_Find(found, sizeof(found))) {
 		char bin[1100];
@@ -117,6 +118,13 @@ bool Xemu_FlatpakInstalled() {
 
 bool Xemu_Find(char* out, size_t outSize) {
 	if (outSize) out[0] = '\0';
+	// The one the superbuild puts beside the app (dist/<os>/xemu/) first.
+	char bundled[1024];
+	snprintf(bundled, sizeof(bundled), "%s/xemu/%s", Plat_ExeDir(), kExe);
+	if (Exists(bundled)) {
+		snprintf(out, outSize, "%s", bundled);
+		return true;
+	}
 	return Emu_OnPath(kExe, out, outSize) ||
 	       Emu_FirstExisting(kPlaces, out, outSize) ||
 	       Emu_FindAppImage(kAppImageDirs, "xemu", out, outSize);

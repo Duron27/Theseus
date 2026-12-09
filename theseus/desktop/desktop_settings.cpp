@@ -121,6 +121,11 @@ static const char* kModeLbl[]  = { "Windowed", "Borderless", "Fullscreen" };
 // The Xbox page: xbeloader's options, written to its env file at launch.
 static const int   kXScaleVals[] = { 1, 2, 4 };
 static const char* kXScaleLbl[]  = { "Native (640x480)", "2x (1280x960)", "4x (2560x1920)" };
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+static const int   kXRunVals[]   = { 0, 1 };
+static const char* kXRunLbl[]    = { "xbeloader", "xemu" };
+static const char* kXRunTok[]    = { "xbeloader", "xemu" };
+#endif
 static const int   kXRendVals[]  = { 0, 1 };
 static const char* kXRendLbl[]   = { "Vulkan", "Software" };
 static const char* kXRendTok[]   = { "vulkan", "software" };
@@ -211,6 +216,10 @@ static const SettingDef kDefs[] = {
     { "GuideTheme", "Desktop", "Display", "Guide Color", SK_ENUM, &g_guideTheme, 0, "green", SF_STRICT,
       ENUM(kThemeVals, kThemeLbl, kThemeTok), 0, 0, 0, NULL, NULL },
 
+#if !defined(__ORBIS__) && !defined(__XSDK__) && !defined(THESEUS_HOST_X360)
+    { "XboxRunWith", "Xbox", "Xbox", "Run Games With", SK_ENUM, &g_xboxEmu.runner, 0, "xbeloader", SF_STRICT,
+      ENUM(kXRunVals, kXRunLbl, kXRunTok), 0, 0, 0, NULL, NULL },
+#endif
     { "XboxRenderScale", "Xbox", "Xbox", "Render Resolution", SK_ENUM, &g_xboxEmu.renderScale, 0, "4", SF_STRICT,
       ENUM(kXScaleVals, kXScaleLbl, NULL), 0, 0, 0, NULL, NULL },
     { "XboxRenderer", "Xbox", "Xbox", "Graphics", SK_ENUM, &g_xboxEmu.renderer, 0, "vulkan", SF_STRICT,
