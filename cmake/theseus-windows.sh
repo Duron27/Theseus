@@ -75,7 +75,12 @@ step "Theseus desktop-win64"
 # The Makefile looks for libwinpthread-1.dll beside the compiler, which on
 # Fedora (and behind ccache) is not where it is.
 PTHREAD_DLL="$(x86_64-w64-mingw32-gcc -print-file-name=libwinpthread-1.dll)"
-[[ -f "$PTHREAD_DLL" ]] || PTHREAD_DLL=/usr/x86_64-w64-mingw32/sys-root/mingw/bin/libwinpthread-1.dll
+# Fedora's sys-root, then Arch (bin/) and Debian/Ubuntu (lib/).
+for d in /usr/x86_64-w64-mingw32/sys-root/mingw/bin /usr/x86_64-w64-mingw32/bin /usr/x86_64-w64-mingw32/lib; do
+    [[ -f "$PTHREAD_DLL" ]] && break
+    PTHREAD_DLL="$d/libwinpthread-1.dll"
+done
+[[ -f "$PTHREAD_DLL" ]] || { echo "theseus-windows: no libwinpthread-1.dll from mingw-w64" >&2; exit 1; }
 rm -f "${BUILDS_ROOT:-$HOME/builds/theseus}/desktop-win64/theseus.exe"   # (a failed bundling step leaves it half done)
 make -C "$TH/build" desktop-win64 -j"$JOBS" WIN64_PTHREAD_DLL="$PTHREAD_DLL" \
     SDL2_MINGW_DIR="$SDLD" MPV_MINGW_DIR="$MPVD" CURL_MINGW_DIR="$CURLD" \

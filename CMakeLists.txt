@@ -4,7 +4,7 @@
 #   cmake -B out                        # Linux: Theseus + xbeloader + Xbox HDD
 #   cmake --build out
 #   cmake -B out -DTARGET_WINDOWS=ON    # also the Windows .exe files
-#   cmake -B out -DBUILD_360=ON         # also xeloader.xex for the Xbox 360
+#   cmake -B out -DBUILD_360=ON         # also xeloader.xex and theseus.xex for the Xbox 360
 #   cmake -B out -DTARGET_PS4=ON        # also xbeloader + Theseus for PlayStation 4 (OpenOrbis + vulkan-ps4)
 #   cmake -B out -DBUILD_XEMU=OFF       # without xemu (on by default for Linux)
 #
@@ -21,7 +21,7 @@ endif()
 # ── Options ──────────────────────────────────────────────────────────────
 option(TARGET_LINUX   "Build xbeloader and Theseus for Linux" ON)
 option(TARGET_WINDOWS "Also build xbeloader.exe and theseus.exe for Windows x64 (msvc-wine + clang-cl, mingw-w64)" OFF)
-option(BUILD_360      "Also build xeloader.xex for the Xbox 360 (xsdk toolchain)" OFF)
+option(BUILD_360      "Also build xeloader.xex and theseus.xex for the Xbox 360 (xsdk toolchain)" OFF)
 option(TARGET_PS4     "Also build xbeloader and Theseus for PlayStation 4 (OpenOrbis + PS4-OpenGNM/vulkan-ps4)" OFF)
 option(HOMEBREW_STORE "Put the latest Xbox Homebrew Store release in the HDD's Games folder" ON)
 option(HOMEBREW_STORE_UPDATE "Download the Homebrew Store again even when it is there" OFF)
@@ -45,8 +45,8 @@ set(XBOX_HDD_DIR "${DIST_DIR}/linux" CACHE PATH
 set(CROSS_DIR "$ENV{HOME}/cross" CACHE PATH "Downloaded cross-compile dependencies (Windows, PlayStation 4)")
 set(MSVC_WINE_DIR "$ENV{HOME}/.local/share/msvc-wine/msvc" CACHE PATH "msvc-wine install: MSVC headers, CRT, Windows SDK")
 set(XSDK_TOOLCHAIN "$ENV{HOME}/xsdk-gcc" CACHE PATH "powerpc-xsdk-elf toolchain (built when missing, BUILD_360)")
-set(OPENMW_XENON "$ENV{HOME}/AndroidStudioProjects/openmw-xenon" CACHE PATH
-    "openmw-xenon checkout with its console libraries built (BUILD_360: SDL, vulkan4xenon, glslang-xenon)")
+set(XENON_PREFIX "${CMAKE_BINARY_DIR}/xenon-prefix" CACHE PATH
+    "Where the Xbox 360 console libraries are installed (BUILD_360: SDL3, SDL2, zlib, libpng, freetype)")
 if(DEFINED ENV{OO_PS4_TOOLCHAIN} AND NOT "$ENV{OO_PS4_TOOLCHAIN}" STREQUAL "")
     set(_default_oo_ps4 "$ENV{OO_PS4_TOOLCHAIN}")
 else()
@@ -61,6 +61,10 @@ set(PS4_VULKAN_DIR "${CROSS_DIR}/vulkan-ps4" CACHE PATH
 option(PS4_NATIVE "PS4 xbeloader runs titles natively (flat model, PRX behind a stub eboot) instead of the interpreter" ON)
 set(PS4_HOST "" CACHE STRING
     "PS4 address for the ps4_run_* targets (install + launch over GoldHEN/RPI); empty: ps4_cycle.py's default")
+
+# Every program and library the chosen targets need: stops here, with the
+# install command, when any is missing.
+include(cmake/allinone/check-deps.cmake)
 
 set(SRC  "${CMAKE_BINARY_DIR}/src")
 set(TH   "${CMAKE_CURRENT_SOURCE_DIR}")          # this Theseus checkout
@@ -229,12 +233,6 @@ endif()
 
 # ── Windows x64 ──────────────────────────────────────────────────────────
 if(TARGET_WINDOWS)
-    foreach(tool clang-cl lld-link llvm-lib llvm-rc llvm-dlltool x86_64-w64-mingw32-g++ 7z ninja)
-        find_program(_t_${tool} ${tool})
-        if(NOT _t_${tool})
-            message(FATAL_ERROR "TARGET_WINDOWS needs ${tool} on PATH (clang, lld, llvm, mingw64-gcc-c++, p7zip, ninja-build)")
-        endif()
-    endforeach()
     add_custom_target(msvc_wine
         COMMAND ${TH}/cmake/msvc-wine-setup.sh ${MSVC_WINE_DIR}
         COMMENT "MSVC headers and SDK (msvc-wine)" USES_TERMINAL)
@@ -273,63 +271,143 @@ if(TARGET_WINDOWS)
 endif()
 
 # ── Xbox 360 ─────────────────────────────────────────────────────────────
+# Everything from source: the xsdk toolchain and SDK, vulkan4xenon, and the
+# console libraries (cmake/xenon/), into XENON_PREFIX. Then xeloader.xex and
+# theseus.xex go to dist/xbox360.
 if(BUILD_360)
-    # The xenosworks SDK and console libraries, at the branches openmw-xenon uses.
     set(XW "${SRC}/xenosworks")
-    # xsdk and vulkan4xenon come from the forks (they carry the 360 fixes).
-    foreach(spec "${XENOSWORKS_FORKS_OWNER}:xsdk:main" "${XENOSWORKS_FORKS_OWNER}:vulkan4xenon:main"
-                 "xenosworks:SDL-xenon:xenon" "xenosworks:glslang-xenon:xenon")
-        string(REPLACE ":" ";" spec "${spec}")
-        list(GET spec 0 owner)
-        list(GET spec 1 repo)
-        list(GET spec 2 branch)
-        if(NOT EXISTS "${XW}/${repo}/.git")
-            message(STATUS "${owner}/${repo}: cloning (${branch})")
-            execute_process(COMMAND ${GIT_EXECUTABLE} clone --branch ${branch}
-                                    https://github.com/${owner}/${repo}.git "${XW}/${repo}"
+    set(XDEPS "${SRC}/xenon-deps")
+    # xsdk and vulkan4xenon come from the forks (they carry the 360 fixes);
+    # the rest at the tags openmw-xenon's scripts/fetch.sh pins.
+    foreach(spec "https://github.com/${XENOSWORKS_FORKS_OWNER}/xsdk.git|main|${XW}/xsdk"
+                 "https://github.com/${XENOSWORKS_FORKS_OWNER}/vulkan4xenon.git|main|${XW}/vulkan4xenon"
+                 "https://github.com/xenosworks/SDL-xenon.git|xenon|${XW}/SDL-xenon"
+                 "https://github.com/xenosworks/glslang-xenon.git|xenon|${XW}/glslang-xenon"
+                 "https://github.com/libsdl-org/sdl2-compat.git|release-2.32.74|${XDEPS}/sdl2-compat"
+                 "https://github.com/madler/zlib.git|v1.3.1|${XDEPS}/zlib"
+                 "https://github.com/pnggroup/libpng.git|v1.6.44|${XDEPS}/libpng"
+                 "https://github.com/freetype/freetype.git|VER-2-13-3|${XDEPS}/freetype")
+        string(REPLACE "|" ";" spec "${spec}")
+        list(GET spec 0 url)
+        list(GET spec 1 branch)
+        list(GET spec 2 dir)
+        if(NOT EXISTS "${dir}/.git")
+            message(STATUS "${url}: cloning (${branch})")
+            execute_process(COMMAND ${GIT_EXECUTABLE} clone --branch ${branch} ${url} "${dir}"
                             RESULT_VARIABLE rc)
             if(NOT rc EQUAL 0)
-                message(FATAL_ERROR "${owner}/${repo}: clone failed")
+                message(FATAL_ERROR "${url}: clone failed")
             endif()
         endif()
     endforeach()
-    if(NOT EXISTS "${OPENMW_XENON}/cmake/xenon-toolchain.cmake")
-        message(FATAL_ERROR "BUILD_360: OPENMW_XENON (${OPENMW_XENON}) is not an openmw-xenon checkout. "
-                "xeloader links the console libraries it builds (SDL, vulkan4xenon, glslang-xenon).")
-    endif()
+
+    # The toolchain (once; about half an hour), then the SDK's library and
+    # vulkan4xenon with it.
+    set(XENON_GCC_PREFIX "${XSDK_TOOLCHAIN}/bin/powerpc-xsdk-elf-")
     add_custom_target(xsdk_toolchain
         COMMAND ${CMAKE_COMMAND} -E env PREFIX=${XSDK_TOOLCHAIN} JOBS=${NPROC}
-                sh -c "test -x '${XSDK_TOOLCHAIN}/bin/powerpc-xsdk-elf-gcc' || '${XW}/xsdk/tools/toolchain/build.sh'"
+                sh -c "test -x '${XENON_GCC_PREFIX}gcc' || bash '${XW}/xsdk/tools/toolchain/build.sh'"
         COMMENT "powerpc-xsdk-elf toolchain (built once, into ${XSDK_TOOLCHAIN})" USES_TERMINAL)
+    add_custom_target(xsdk_sdk
+        COMMAND make -C ${XW}/xsdk -j${NPROC} TOOLCHAIN=${XENON_GCC_PREFIX} build/libxsdk.a build/host/libxsc.so
+        COMMAND make -C ${XW}/vulkan4xenon -j${NPROC} TOOLCHAIN=${XENON_GCC_PREFIX} XSDK=${XW}/xsdk
+                build/libvulkan4xenon.a
+        DEPENDS xsdk_toolchain
+        COMMENT "xsdk's libxsdk.a and vulkan4xenon" USES_TERMINAL)
+
+    # The console libraries, as openmw-xenon's scripts/build-deps.sh builds them.
+    set(XENON_CMAKE_ARGS
+        -DCMAKE_TOOLCHAIN_FILE=${TH}/cmake/xenon/xenon-toolchain.cmake
+        -DXENON_XSDK_DIR=${XW}/xsdk
+        -DXENON_PREFIX=${XENON_PREFIX}
+        -DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN}
+        -DCMAKE_INSTALL_PREFIX=${XENON_PREFIX}
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        -DBUILD_SHARED_LIBS=OFF
+        -Wno-dev)
+    function(xenon_lib name source)
+        cmake_parse_arguments(XL "" "" "DEPENDS;ARGS" ${ARGN})
+        ExternalProject_Add(xenon_${name}
+            SOURCE_DIR "${source}"
+            BINARY_DIR "${CMAKE_BINARY_DIR}/build/xenon-${name}"
+            DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+            CMAKE_GENERATOR Ninja
+            CMAKE_ARGS ${XENON_CMAKE_ARGS} ${XL_ARGS}
+            DEPENDS xsdk_sdk ${XL_DEPENDS}
+            USES_TERMINAL_BUILD ON)
+    endfunction()
+    xenon_lib(sdl3 "${XW}/SDL-xenon" ARGS -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF
+        -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF)
+    xenon_lib(sdl2 "${TH}/cmake/xenon/sdl2compat" DEPENDS xenon_sdl3
+        ARGS -DSDL2COMPAT_DIR=${XDEPS}/sdl2-compat)
+    xenon_lib(zlib "${TH}/cmake/xenon/zlib" ARGS -DZLIB_DIR=${XDEPS}/zlib)
+    xenon_lib(png "${XDEPS}/libpng" DEPENDS xenon_zlib
+        ARGS -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_FRAMEWORK=OFF
+             -DPNG_HARDWARE_OPTIMIZATIONS=OFF -DSKIP_INSTALL_EXECUTABLES=ON)
+    xenon_lib(freetype "${XDEPS}/freetype" DEPENDS xenon_zlib
+        ARGS -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_PNG=ON
+             -DFT_REQUIRE_ZLIB=ON)
+    # glslang-xenon: GLSL to SPIR-V only, as openmw-xenon's renderer builds it.
+    # xboxrecomp links its libraries from the build folder.
+    set(XENON_GLSLANG_BUILD "${CMAKE_BINARY_DIR}/build/xenon-glslang")
+    ExternalProject_Add(xenon_glslang
+        SOURCE_DIR "${XW}/glslang-xenon"
+        BINARY_DIR "${XENON_GLSLANG_BUILD}"
+        DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
+        CMAKE_GENERATOR Ninja
+        CMAKE_ARGS ${XENON_CMAKE_ARGS} -DENABLE_OPT=OFF -DENABLE_HLSL=OFF -DENABLE_GLSLANG_BINARIES=OFF
+                   -DGLSLANG_TESTS=OFF -DBUILD_EXTERNAL=OFF -DGLSLANG_ENABLE_INSTALL=OFF
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target glslang glslang-default-resource-limits
+        INSTALL_COMMAND ""
+        DEPENDS xsdk_sdk
+        USES_TERMINAL_BUILD ON)
+
     ExternalProject_Add(xeloader_360
         SOURCE_DIR "${SRC}/xbeloader"
         BINARY_DIR "${CMAKE_BINARY_DIR}/build/xbeloader-xsdk"
         DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
         CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
-                   -DCMAKE_TOOLCHAIN_FILE=${SRC}/xbeloader/cmake/xeloader-toolchain.cmake
-                   -DOPENMW_XENON=${OPENMW_XENON}
+                   -DCMAKE_TOOLCHAIN_FILE=${TH}/cmake/xenon/xeloader-toolchain.cmake
+                   -DXENON_XSDK_DIR=${XW}/xsdk
+                   -DXENON_PREFIX=${XENON_PREFIX}
                    -DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN}
+                   -DXENON_V4X_DIR=${XW}/vulkan4xenon
+                   -DXBOXRECOMP_SRC=${SRC}/xboxrecomp
+                   -DXELOADER_GLSLANG_SRC=${XW}/glslang-xenon
+                   -DXELOADER_GLSLANG_LIB=${XENON_GLSLANG_BUILD}/glslang
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --parallel ${NPROC}
         INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_360}
                 COMMAND ${CMAKE_COMMAND} -E copy ${SRC}/xbeloader/bin/xbeloader-interp.xex ${DIST_360}/xeloader.xex
-        DEPENDS xsdk_toolchain
+        DEPENDS xenon_sdl2 xenon_glslang
         BUILD_ALWAYS ON
         USES_TERMINAL_BUILD ON)
+
+    # Theseus itself: bgfx over vulkan4xenon, then the dashboard (its 360
+    # shaders are in Data/shaders/spirv360), packed with its data.
+    add_custom_target(theseus_360 ALL
+        COMMAND ${CMAKE_COMMAND} -E env XENOSWORKS_DIR=${XW} XSDK_TOOLCHAIN=${XSDK_TOOLCHAIN} JOBS=${NPROC}
+                bash ${TH}/cmake/x360-build-bgfx.sh ${TH}
+        COMMAND ${CMAKE_COMMAND} -E env XENOSWORKS_DIR=${XW} XENON_PREFIX=${XENON_PREFIX}
+                XSDK_TOOLCHAIN=${XSDK_TOOLCHAIN} JOBS=${NPROC}
+                bash ${TH}/cmake/x360-build-theseus.sh ${TH}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_360}/theseus
+        COMMAND ${CMAKE_COMMAND} -E copy ${TH}/build/x360/theseus.xex ${DIST_360}/theseus/
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TH}/Configs ${DIST_360}/theseus/Configs
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TH}/Data ${DIST_360}/theseus/Data
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TH}/Library ${DIST_360}/theseus/Library
+        DEPENDS xenon_sdl2 xenon_png xenon_freetype
+        COMMENT "Theseus (Xbox 360)" USES_TERMINAL)
+    add_custom_target(xbox360 ALL DEPENDS xeloader_360 theseus_360)
+    # Theseus's builds share the bgfx/bx/bimg checkouts; one at a time.
+    foreach(_t theseus_linux theseus_win64 theseus_ps4)
+        if(TARGET ${_t})
+            add_dependencies(theseus_360 ${_t})
+        endif()
+    endforeach()
 endif()
 
 # ── PlayStation 4 ────────────────────────────────────────────────────────
 if(TARGET_PS4)
-    foreach(tool clang clang++ ld.lld llvm-ar llvm-ranlib ninja curl python3)
-        find_program(_t_ps4_${tool} ${tool})
-        if(NOT _t_ps4_${tool})
-            message(FATAL_ERROR "TARGET_PS4 needs ${tool} on PATH (clang, lld, llvm, ninja-build, curl, python3)")
-        endif()
-    endforeach()
-    execute_process(COMMAND python3 -c "import mako" RESULT_VARIABLE _ps4_mako_rc OUTPUT_QUIET ERROR_QUIET)
-    if(NOT _ps4_mako_rc EQUAL 0)
-        message(FATAL_ERROR "TARGET_PS4 needs Python mako (Fedora: python3-mako; Debian/Ubuntu: python3-mako) for opengnm-psbc Mesa codegen")
-    endif()
-
     add_custom_target(ps4_toolchain
         COMMAND ${TH}/cmake/ps4-toolchain-setup.sh ${OO_PS4_TOOLCHAIN} ${PS4_PORTLIBS}
         COMMENT "OpenOrbis PS4 Toolchain + PacBrew PS4 portlibs" USES_TERMINAL)

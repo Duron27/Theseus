@@ -83,16 +83,26 @@ Requirements:
 
 ### Xbox 360: `-DBUILD_360=ON`
 
-The output is `out/dist/xbox360/xeloader.xex`. The build:
+The output goes to `out/dist/xbox360`: `xeloader.xex`, and `theseus/theseus.xex`
+with its `Configs/`, `Data/` and `Library/` beside it (`game:` on the console).
+Everything comes from source; no openmw-xenon checkout is needed:
 
-- clones the xenosworks SDK and console libraries: `xsdk` (main),
-  `vulkan4xenon` (main), `SDL-xenon` (xenon) and `glslang-xenon` (xenon);
+- clones the xenosworks SDK and console libraries into `out/src/xenosworks`:
+  `xsdk` and `vulkan4xenon` from the forks (`XENOSWORKS_FORKS_OWNER`, main),
+  `SDL-xenon` and `glslang-xenon` (xenon);
+- clones sdl2-compat 2.32.74, zlib 1.3.1, libpng 1.6.44 and freetype 2.13.3
+  into `out/src/xenon-deps`;
 - builds the `powerpc-xsdk-elf` toolchain with xsdk's
-  `tools/toolchain/build.sh` if `XSDK_TOOLCHAIN` (`~/xsdk-gcc`) has none;
-- then builds xbeloader with `xbox360/cmake/xeloader-toolchain.cmake`.
-
-That toolchain file still takes its console libraries from an openmw-xenon
-checkout with them built (`OPENMW_XENON`).
+  `tools/toolchain/build.sh` if `XSDK_TOOLCHAIN` (`~/xsdk-gcc`) has none
+  (about half an hour, once);
+- builds xsdk's `libxsdk.a` and `libvulkan4xenon.a`;
+- builds the console libraries into `XENON_PREFIX` (`out/xenon-prefix`) with
+  `cmake/xenon/xenon-toolchain.cmake`: SDL3, SDL2 over it as one static
+  `libSDL2.a` (`cmake/xenon/sdl2compat`), zlib (`cmake/xenon/zlib`), libpng,
+  freetype, and glslang-xenon (GLSL to SPIR-V only);
+- builds xbeloader with `cmake/xenon/xeloader-toolchain.cmake`;
+- builds bgfx for the 360 (`cmake/x360-build-bgfx.sh`) and Theseus
+  (`cmake/x360-build-theseus.sh`).
 
 ### PlayStation 4: `-DTARGET_PS4=ON`
 

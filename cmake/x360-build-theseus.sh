@@ -4,7 +4,8 @@
 #   cmake/x360-build-theseus.sh <theseus-allinone> [srcs-list]
 #
 # Needs cmake/x360-build-bgfx.sh first (bx/bimg/bgfx + the staged bx headers),
-# and the openmw-xenon xenon-prefix (SDL2 over SDL3-xenon, freetype, zlib).
+# and the console libraries in XENON_PREFIX (SDL2 over SDL3-xenon, freetype,
+# libpng, zlib), which the allinone build (-DBUILD_360=ON) makes.
 #
 # Output: <th>/build/x360/theseus.elf and theseus.xex
 set -eo pipefail
