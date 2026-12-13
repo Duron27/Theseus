@@ -907,6 +907,7 @@ DESKTOP_SRCS_PLATFORM = \
 	$(THESEUS_SRC)/desktop/store_import.cpp \
 	$(THESEUS_SRC)/desktop/sqlite_read.cpp \
 	$(THESEUS_SRC)/desktop/game_art.cpp \
+	$(THESEUS_SRC)/desktop/cover_flow.cpp \
 	$(THESEUS_SRC)/desktop/playlist.cpp \
 	$(THESEUS_SRC)/desktop/playlist_maker.cpp \
 	$(THESEUS_SRC)/desktop/preloader.cpp \

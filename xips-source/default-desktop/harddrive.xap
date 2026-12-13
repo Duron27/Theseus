@@ -32,6 +32,10 @@ var TotalSections;
 var LastTitleLaunched;
 var DefaultIcon;
 var TitleCount;
+// Cover flow: the title list as box art (CCoverFlow in cover_flow.cpp).
+// bCoverFlow is the saved choice, bCoversUp whether it's on screen now.
+var bCoverFlow;
+var bCoversUp;
 
 function initialize()
 {
@@ -45,6 +49,67 @@ function initialize()
 	nPreviousPlayCursor0 = 0;
 	nPlayScroll0 = 0;
 	nPlayVisible0 = 9;
+	bCoverFlow = false;
+	bCoversUp = false;
+}
+
+// Covers only suit a list of titles. Folders, the file browser and recent
+// titles keep the panel.
+function WantCovers()
+{
+	if(bCoverFlow == false | bInTitleList == false) return false;
+	if(bInBrowser | bInRecentTitles | bRecentToggled) return false;
+	if(TempTitleList.length == 0) return false;
+	return theGamesCollection.IsFolder(0) == 0;
+}
+
+// Swaps the orb, the arms and the list panel for the covers and back. The
+// button pods stay for both.
+function UpdateCovers()
+{
+	var bWant = WantCovers();
+	if(bWant)
+	{
+		theCoverFlow.SetCursor(nPlayCursor0);
+		var strCacheItem = Split(TempTitleList[nPlayCursor0],";");
+		var strName0 = strCacheItem[0];
+		var strAltName = GetTitleName(strName0);
+		if(strAltName != "") strName0 = strAltName;
+		theCoverTitle.text = strName0;
+		theCoverPlace.text = subTitle0 + "   " + (nPlayCursor0 + 1) + " / " + TempTitleList.length;
+	}
+	if(bWant == bCoversUp) return;
+	bCoversUp = bWant;
+
+	var c = theLauncher.children[0].children[0];
+	var bRoom = (bWant == false);
+	c.audio_panel.visible = bRoom;
+	c.GM_L2_Arm01_03.visible = bRoom;
+	c.MU_L3_arm01_00.visible = bRoom;
+	c.MU_L3_arm01_01.visible = bRoom;
+	c.MU_L3_tube_01.visible = bRoom;
+	c.MU_L3_tube_attachment_01.visible = bRoom;
+	c.MU_L3_tube_attachment_02.visible = bRoom;
+	c.MU_L3_backing_equalizer.visible = bRoom;
+	c.MU_L3_podsupport_05.visible = bRoom;
+	c.MU_L3_podsupport_06.visible = bRoom;
+	c.Spinning_Support.visible = bRoom;
+	c.Spinning_Support2.visible = bRoom;
+	c.Spinning_Support3.visible = bRoom;
+	c.Spinning_Support4.visible = bRoom;
+	c.theIcons.visible = (bRoom & DefaultIcon != "");
+	c.MU_L3_musicpod.visible = (bRoom & thcorb != true);
+	c.MU_L3_musicpod_thc.visible = (bRoom & thcorb == true);
+	if(bWant) theCoverFlow.Show(1);
+	else theCoverFlow.Show(0);
+}
+
+function MoveCovers(nTo)
+{
+	if(nTo == nPlayCursor0) return;
+	nPlayCursor0 = nTo;
+	PlaySoundMenuChange();
+	UpdateTrackList();
 }
 
 function UpdateTrackList()
@@ -52,6 +117,7 @@ function UpdateTrackList()
 	var c = theLauncher.children[0].children[0];
 	var nTracks0 = TempTitleList.length;
 	c.LowerPanelText.text = subTitle0;
+	UpdateCovers();
 	
 	if (nPlayCursor0 < 0 | nPlayScroll0 < 0)
 	{
@@ -268,6 +334,7 @@ function ShowLauncherMenu()
 	bInBrowser = false;
 	bInTitleList = false;
 	c.theIcons.children[0].children[0].appearance.material.name = "MainMenuOrb";
+	UpdateCovers();
 	if(c.theIcons.visible) c.theIcons.children[0].children[0].appearance.texture.url = DefaultIcon;
 }
 
@@ -310,6 +377,7 @@ function EnterLauncherMenu()
 	if (Icon == "Xbox") { DefaultIcon = "xboxicon.bmp"; }
 	else if (Icon == "UIX") { DefaultIcon =  "uixlogo.xbx"; }
 	else { DefaultIcon =  ""; c.theIcons.visible = false; }
+	bCoverFlow = (GetSavedValue("default","TitleView") != "List");
 	nPlayScroll0 = 0;
 	nCurLauncherScroll0 = 0;
 	nCurLauncherItem0 = 0;
@@ -850,6 +918,18 @@ DEF theLauncher Level
 				UpdateTrackList(); 
 			}
 			bInRecentTitles = true;
+			UpdateCovers();
+		}
+
+		// Left shoulder: box art or the plain list, remembered.
+		function OnWhiteDown()
+		{
+			if(bInTitleList == false | bInBrowser | bInRecentTitles | bRecentToggled) return;
+			PlaySoundA();
+			bCoverFlow = (bCoverFlow == false);
+			if(bCoverFlow) SetSavedValue("default","TitleView","CoverFlow");
+			else SetSavedValue("default","TitleView","List");
+			UpdateTrackList();
 		}
 		
 		function OnYDown()
@@ -959,10 +1039,16 @@ DEF theLauncher Level
 				theMainMenu.GoBackTo();
 			}
 		}
-		function OnRightDown() { RightTrigger = true; if(bInBrowser == false) OnMoveRight(); }
+		function OnRightDown() { RightTrigger = true; if(bCoversUp) MoveCovers(theCoverFlow.NextLetter(nPlayCursor0, 1)); else if(bInBrowser == false) OnMoveRight(); }
 		function OnRightUp() { RightTrigger = false; }
 		function OnMoveRight()  
 		{ 
+			if(bCoversUp)
+			{
+				if(nPlayCursor0 + 1 < TempTitleList.length) MoveCovers(nPlayCursor0 + 1);
+				else MoveCovers(0);
+				return;
+			}
 			if (bLauncherVisible0 == false)
 			{
 				var a = (TempTitleList.length - 1);
@@ -983,10 +1069,16 @@ DEF theLauncher Level
 				UpdateTrackList();
 			}
 		}
-		function OnLeftDown() { LeftTrigger = true; if(bInBrowser == false) OnMoveLeft(); }
+		function OnLeftDown() { LeftTrigger = true; if(bCoversUp) MoveCovers(theCoverFlow.NextLetter(nPlayCursor0, -1)); else if(bInBrowser == false) OnMoveLeft(); }
 		function OnLeftUp() { LeftTrigger = false; }
 		function OnMoveLeft()  
 		{  
+			if(bCoversUp)
+			{
+				if(nPlayCursor0 > 0) MoveCovers(nPlayCursor0 - 1);
+				else MoveCovers(TempTitleList.length - 1);
+				return;
+			}
 			if (bLauncherVisible0 == false)
 			{
 				var a = (TempTitleList.length - 1);
@@ -1011,6 +1103,11 @@ DEF theLauncher Level
 		
 		function OnMoveUp()
 		{
+			if(bCoversUp)
+			{
+				MoveCovers(theCoverFlow.NextLetter(nPlayCursor0, -1));
+				return;
+			}
 			if (bLauncherVisible0)
 			{
 				if (nCurLauncherItem0 <= 0)
@@ -1047,6 +1144,11 @@ DEF theLauncher Level
 		
 		function OnMoveDown()
 		{
+			if(bCoversUp)
+			{
+				MoveCovers(theCoverFlow.NextLetter(nPlayCursor0, 1));
+				return;
+			}
 			if (bLauncherVisible0)
 			{
 				if (nCurLauncherItem0 == TotalSections - 1)
@@ -1083,6 +1185,8 @@ DEF theLauncher Level
 	{
 		if (children[0].children.length() > 0)
 		{
+			// Coming back from anywhere starts at the menu, covers down.
+			bInTitleList = false;
 			EnterLauncherMenu();
 		}
 	}
@@ -1090,6 +1194,7 @@ DEF theLauncher Level
 	function OnDeactivate()
 	{
 		theLauncher.children[0].children[0].theIconSelector.isActive = false;
+		theCoverFlow.Show(0);
 	}
 }
 
@@ -1255,4 +1360,40 @@ function PathEllipsis(x,MaxCharacters)
 
 DEF theGamesCollection GamesCollection
 {
+}
+
+// The covers. Last in the file for the same reason, and so they draw over the
+// room. Units are screen heights from the middle of the view.
+DEF theCoverFlow CoverFlow
+{
+	source USE theGamesCollection
+	children
+	[
+		Transform
+		{
+			children
+			[
+				Shape
+				{
+					appearance MaxMaterial { name "GameHilite" }
+					geometry DEF theCoverTitle Text { font "Heading" width -24 justify "middle" }
+				}
+			]
+			scale 0.052 0.052 0.052
+			translation 0 0.395 0
+		}
+		Transform
+		{
+			children
+			[
+				Shape
+				{
+					appearance MaxMaterial { name "NavType" }
+					geometry DEF theCoverPlace Text { font "Body" width -30 justify "middle" }
+				}
+			]
+			scale 0.030 0.030 0.030
+			translation 0 -0.41 0
+		}
+	]
 }

@@ -26,6 +26,7 @@
 #endif
 #include "xbox_vgames.h"
 #include "virtual_games.h"
+#include "game_art.h"
 #include "app_paths.h"
 #include "xiso.h"
 #include "host.h"
@@ -638,6 +639,8 @@ static void Inject(const std::string& loader, const std::vector<FoundXbe>& found
 				XisoSaveTitleImage(&ti, icon.c_str());
 			}
 		}
+		if (ti.valid && ti.titleId)
+			GameArt_Hint(titleID, "xbox", IsIsoName(f.xbe.c_str()) ? f.xbe.c_str() : f.folder.c_str());
 		XisoFreeTitleInfo(&ti);
 		added++;
 	}

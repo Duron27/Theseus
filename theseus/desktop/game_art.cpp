@@ -5,6 +5,8 @@
 //     capsule and header art in Configs/art for whatever wants it.
 //   The cover a store importer handed over (GameArt_HintArt).
 //   libretro-thumbnails by system and exact rom name, for RetroArch and ES-DE.
+//     Xbox names never match exactly, so for those the repo's list of names is
+//     fetched once a month and searched (cover_match.h).
 //   SteamGridDB, only when the user typed their own API key into Settings.
 //
 // The icon lands in Configs/icons/<titleID>.jpg, the same slot the Title Maker
@@ -18,6 +20,7 @@
 #include "json_util.h"
 #include "icon_compress.h"
 #include "safe_save.h"
+#include "cover_match.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <ctype.h>
+#include <time.h>
 #include <stdlib.h>
 
 bool g_fetchGameArt = true;
@@ -224,6 +228,7 @@ struct ArtJob {
     std::string romStem;
     std::string artUrl;    // a store's cover
     bool wantIcon = false, wantBig = false, trySgdb = false;
+    bool wantCover = false;   // has an icon of its own, box art still to find
     std::string iconDir, artDir, sgdbKey;
 };
 
@@ -313,6 +318,52 @@ static bool FromSteam(const ArtJob& j)
     return false;
 }
 
+// Every box art name in a libretro repo, kept in Configs/art/<repo>.names.txt.
+// Empty when it can't be had.
+static std::vector<std::string> RepoNames(const std::string& repo, const std::string& artDir)
+{
+    static std::mutex s_mtx;
+    static std::map<std::string, std::vector<std::string> > s_lists;
+    std::lock_guard<std::mutex> lk(s_mtx);
+    std::map<std::string, std::vector<std::string> >::iterator have = s_lists.find(repo);
+    if (have != s_lists.end()) return have->second;
+
+    std::vector<std::string>& names = s_lists[repo];
+    const std::string file = artDir + "/" + repo + ".names.txt";
+    struct stat st;
+    bool kept = stat(file.c_str(), &st) == 0 && st.st_size > 0;
+    if (!kept || time(NULL) - st.st_mtime > 30 * 24 * 3600) {
+        std::string body = Http_GetToString("https://api.github.com/repos/libretro-thumbnails/"
+                                            + UrlEncode(repo) + "/git/trees/master?recursive=1");
+        static const char kDir[] = "\"Named_Boxarts/";
+        for (size_t at = body.find(kDir); at != std::string::npos; at = body.find(kDir, at)) {
+            at += sizeof(kDir) - 1;
+            size_t end = body.find('"', at);
+            if (end == std::string::npos) break;
+            std::string n = body.substr(at, end - at);
+            if (n.size() > 4 && n.compare(n.size() - 4, 4, ".png") == 0) names.push_back(n.substr(0, n.size() - 4));
+            at = end;
+        }
+        if (!names.empty()) {
+            SafeSave save(file.c_str());
+            if (save.f) {
+                for (size_t i = 0; i < names.size(); i++) fprintf(save.f, "%s\n", names[i].c_str());
+                save.Commit();
+            }
+            return names;
+        }
+    }
+    if (FILE* f = kept ? fopen(file.c_str(), "r") : NULL) {
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0]) names.push_back(line);
+        }
+        fclose(f);
+    }
+    return names;
+}
+
 static bool FromLibretro(const ArtJob& j)
 {
     std::string repo = j.system;
@@ -323,18 +374,27 @@ static bool FromLibretro(const ArtJob& j)
     // The rom's own file name is usually the No-Intro name libretro keys on.
     // A scraped display name without the region tag gets a couple of guesses.
     std::vector<std::string> names;
-    auto add = [&](const std::string& n) {
+    auto add = [&](std::string n, bool listed = false) {
         if (n.empty()) return;
+        if (!listed) n = LibretroName(n);
         for (size_t i = 0; i < names.size(); i++) if (names[i] == n) return;
         names.push_back(n);
     };
+    if (j.wantCover) {
+        std::vector<std::string> list = RepoNames(repo, j.artDir);
+        // The file's name first: a sequel's disc can carry the first game's title.
+        int best = covermatch::Best(j.romStem, list);
+        if (best < 0) best = covermatch::Best(j.name, list);
+        if (best >= 0) add(list[best], true);
+        else if (!list.empty()) return false;
+    }
     add(j.romStem);
     add(j.name);
     if (j.name.find('(') == std::string::npos) { add(j.name + " (USA)"); add(j.name + " (World)"); }
 
     std::string tmp = j.artDir + "/" + j.titleID + ".cover.png";
     for (size_t i = 0; i < names.size(); i++) {
-        if (!FetchTo(base + UrlEncode(LibretroName(names[i])) + ".png", tmp)) continue;
+        if (!FetchTo(base + UrlEncode(names[i]) + ".png", tmp)) continue;
         std::string cover = j.artDir + "/" + j.titleID + ".cover.jpg";
         Icons_FitFile(tmp.c_str(), cover.c_str(), 600, 90);
         bool placed = PlaceIcon(j, tmp);
@@ -400,12 +460,12 @@ static void Worker()
         bool got = false;
         if (j.appid > 0)                    got = FromSteam(j);
         if (!got && j.wantIcon && !j.artUrl.empty()) got = FromStore(j);
-        if (!got && j.wantIcon && !j.system.empty()) got = FromLibretro(j);
+        if (!got && (j.wantIcon || j.wantCover) && !j.system.empty()) got = FromLibretro(j);
         if (!got && j.wantIcon && j.trySgdb) got = FromSteamGridDb(j);
         if (got) fprintf(stderr, "[art] %s: got art\n", j.name.c_str());
 
         bool miss = (j.wantIcon && !got) ||
-                    (j.wantBig && !Exists(j.artDir + "/" + j.titleID + ".cover.jpg"));
+                    ((j.wantBig || j.wantCover) && !Exists(j.artDir + "/" + j.titleID + ".cover.jpg"));
         std::lock_guard<std::mutex> lk(s_q.mtx);
         s_q.done.push_back({ j.titleID, got, miss, j.trySgdb });
     }
@@ -517,7 +577,12 @@ static void Scan()
         j.appid = SteamAppId(g.launch);
         j.wantIcon = !VGames_GetIconPath(i);
         j.wantBig = j.appid > 0 && !GameArt_CachedPath(g.titleID, "cover");
-        if (!j.wantIcon && !j.wantBig) continue;
+        {
+            // An Xbox disc brings its own icon, so look for the box separately.
+            std::map<std::string, Hint>::iterator h = s_hints.find(j.titleID);
+            j.wantCover = h != s_hints.end() && h->second.system == "xbox" && !GameArt_CachedPath(g.titleID, "cover");
+        }
+        if (!j.wantIcon && !j.wantBig && !j.wantCover) continue;
 
         std::map<std::string, unsigned>::iterator miss = s_misses.find(j.titleID);
         bool missed = miss != s_misses.end();

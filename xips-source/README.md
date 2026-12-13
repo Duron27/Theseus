@@ -25,4 +25,4 @@ The desktop and Xbox `default.xip` are separate because a few scenes reference n
 
 1. **Read the contract.** Node types, functions, properties and callbacks are catalogued in [`docs/xap-contract.md`](../docs/xap-contract.md). The stock XAPs here are the best examples of scene patterns.
 2. **Iterate in Development Mode.** Pick Development Mode at launch (or set Startup Mode in Settings > General). It unpacks the shipped archives into folders under `Data/Xips/` in your user data folder and runs the scenes from those loose files. Edit there, or in the XAP editor (F2), and the scene reloads without repacking.
-3. **Bring the change back here** so it's reviewable, then repack the archive into `Data/Xips/`. There isn't an XIP packer in this repo yet, so repacking is done with an external tool for now.
+3. **Bring the change back here** so it's reviewable, then repack the archive into `Data/Xips/`. For scripts that's `tools/xip_pack.py Data/Xips/default.xip xips-source/default-desktop/harddrive.xap`; `--check` lists what's out of date. Textures and meshes still need an external tool.

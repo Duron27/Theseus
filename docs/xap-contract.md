@@ -437,6 +437,7 @@ These are new node types alongside the retail set, used by Theseus's own scenes 
 | TitleScanner | Xbox | `xbox/title_scanner.cpp` | Native title scan across drives, feeding the title menu |
 | StarField | both | `render/starfield.cpp` | Parallax 3D star backdrop |
 | GamesCollection | desktop | `desktop/desktop_nodes.cpp` | The `games.ini` library by category, refreshed as Title Maker edits it |
+| CoverFlow | desktop | `desktop/cover_flow.cpp` | Box art view of a GamesCollection (`source`). `Show(on)`, `SetCursor(row)`, `NextLetter(row, dir)`. Children are placed in screen heights from the middle of the view |
 | MediaCollection | desktop | `desktop/media_db.cpp` | Movie and TV library, TMDB metadata, playback |
 | PlaylistCollection | desktop | `desktop/media_db.cpp` | Playlists from the Playlist Maker |
 | PlexLibrary | desktop | `desktop/desktop_nodes.cpp` | Plex browsing and playback |

@@ -5317,6 +5317,28 @@ START_NODE_FUN(CGamesCollection, CNode)
 	NODE_FUN_IS(IsMixedList)
 END_NODE_FUN()
 
+#include "games_rows.h"
+
+static CGamesCollection* AsCollection(CNode* p)
+{
+	return (p && p->IsKindOf(NODE_CLASS(CGamesCollection))) ? (CGamesCollection*)p : NULL;
+}
+
+int GamesRows_Count(CNode* pCollection)
+{
+	CGamesCollection* c = AsCollection(pCollection);
+	return c ? c->GetCount() : 0;
+}
+
+bool GamesRows_Get(CNode* pCollection, int row, GamesRow* out)
+{
+	CGamesCollection* c = AsCollection(pCollection);
+	if (!c || row < 0 || row >= c->GetCount()) return false;
+	out->game = c->Row(row);
+	out->name = out->game >= 0 ? g_vgames.games[out->game].name : c->m_folders[row].c_str();
+	return true;
+}
+
 
 // ============================================================================
 // CDisplay. XAP-callable view over the desktop window's resolution + mode.
