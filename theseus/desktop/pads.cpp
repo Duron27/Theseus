@@ -23,6 +23,10 @@ struct Pad {
     SDL_JoystickID id;
     Uint32 used;    // when it was last pressed, on s_clock
     Uint32 held;    // its buttons and directions last frame
+    // Guide pressed since the last frame, and so held this frame. xpadneo's
+    // shift mode sends Guide's press and release together when it's let go,
+    // so polling alone never sees it down.
+    bool guideTap, guideFrame;
 #ifdef __ORBIS__
     int32_t ps4;        // libScePad handle, < 0 if none
     OrbisPadData st;    // its state this frame
@@ -100,6 +104,7 @@ static bool PadButton(const Pad& p, SDL_GameControllerButton b)
 #ifdef __ORBIS__
     if (p.ps4 >= 0) return Ps4Button(p.st, b);
 #endif
+    if (b == SDL_CONTROLLER_BUTTON_GUIDE && p.guideFrame) return true;
     return SDL_GameControllerGetButton(p.gc, b) != 0;
 }
 
@@ -168,6 +173,10 @@ void Pads_HandleEvent(const SDL_Event* e)
     } else if (e->type == SDL_CONTROLLERDEVICEREMOVED) {
         int i = Find(e->cdevice.which);
         if (i >= 0) Close(i);
+    } else if (e->type == SDL_CONTROLLERBUTTONDOWN &&
+               e->cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+        int i = Find(e->cbutton.which);
+        if (i >= 0) s_pads[i].guideTap = true;
     }
 }
 
@@ -203,6 +212,8 @@ void Pads_Update()
 
     for (size_t i = 0; i < s_pads.size(); i++) {
         Pad& p = s_pads[i];
+        p.guideFrame = p.guideTap;
+        p.guideTap = false;
 #ifdef __ORBIS__
         if (p.ps4 >= 0) {
             OrbisPadData d;
