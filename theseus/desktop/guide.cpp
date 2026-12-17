@@ -426,7 +426,7 @@ enum Act {
     GA_COUNT
 };
 
-enum Window { WIN_TITLEMAKER, WIN_HDD, WIN_PLAYLISTS, WIN_SETTINGS, WIN_INSPECTOR, WIN_XAPEDITOR };
+enum Window { WIN_TITLEMAKER, WIN_HDD, WIN_PLAYLISTS, WIN_SETTINGS, WIN_INSPECTOR, WIN_XAPEDITOR, WIN_XBOXPATCHES };
 
 // Actions are the only rows the cursor stops on. Info rows are label and
 // value lines, captions head a block, text rows are wrapped paragraphs.
@@ -1197,6 +1197,7 @@ static void Build()
         Add("Settings Window", "F4", "Every setting, in a desktop window.", GA_WINDOW, WIN_SETTINGS);
         Add("HDD Browser", "F5", "Look through the dashboard's drives and xemu hard disks.", GA_WINDOW, WIN_HDD);
         Add("Playlist Maker", "F6", "Make and edit playlists.", GA_WINDOW, WIN_PLAYLISTS);
+        Add("Xbox Patches", "", "Widescreen and 60 FPS patches for your Xbox games.", GA_WINDOW, WIN_XBOXPATCHES);
         if (g_padModeEnabled)
             Add("Use the Tools with the Pad", "", "The tool windows' own controller menu.", GA_PADTOOLS);
         if (Host_HasSystemSettings()) {
@@ -1372,6 +1373,11 @@ static void OpenWindow(int which)
     switch (which) {
     case WIN_TITLEMAKER: g_titleMakerOpen = true; break;
     case WIN_HDD:        g_hddBrowserOpen = true; break;
+    case WIN_XBOXPATCHES: {
+        extern bool g_xboxPatchesOpen;
+        g_xboxPatchesOpen = true;
+        break;
+    }
     case WIN_PLAYLISTS: {
         extern bool g_playlistMakerOpen;
         g_playlistMakerOpen = true;

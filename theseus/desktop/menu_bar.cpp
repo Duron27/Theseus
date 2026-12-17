@@ -260,6 +260,7 @@ void RenderControllerMenu() {
     if (!g_padModeActive) return;
 
     extern bool g_playlistMakerOpen;
+    extern bool g_xboxPatchesOpen;
     struct Entry { const char* label; bool* flag; const char* desc; const char* win; };
     // Skin Editor stays out: colour pickers and direct manipulation are
     // pointer work. Mouse and keyboard only.
@@ -267,6 +268,7 @@ void RenderControllerMenu() {
         { "Settings",       &g_settingsOpen,      "Display, audio, media libraries and accounts",       "Settings" },
         { "Title Maker",    &g_titleMakerOpen,    "Add games and apps, import from Steam or RetroArch",  "UIX Title Maker" },
         { "HDD Browser",    &g_hddBrowserOpen,    "Open Xbox qcow2 and FATX drive images",               "Xbox HDD Browser" },
+        { "Xbox Patches",   &g_xboxPatchesOpen,   "Widescreen and 60 FPS patches for your Xbox games",   "Xbox Patches" },
         { "Playlist Maker", &g_playlistMakerOpen, "Build and edit music playlists",                      "UIX Playlist Maker" },
     };
     static const int kCount = (int)(sizeof(kEntries) / sizeof(kEntries[0]));
@@ -534,6 +536,10 @@ void RenderMainMenuBar() {
         }
         if (ImGui::MenuItem("HDD Browser", "F5", g_hddBrowserOpen)) {
             g_hddBrowserOpen = !g_hddBrowserOpen;
+        }
+        extern bool g_xboxPatchesOpen;
+        if (ImGui::MenuItem("Xbox Patches", NULL, g_xboxPatchesOpen)) {
+            g_xboxPatchesOpen = !g_xboxPatchesOpen;
         }
         extern bool g_playlistMakerOpen;
         if (ImGui::MenuItem("Playlist Maker", "F6", g_playlistMakerOpen)) {

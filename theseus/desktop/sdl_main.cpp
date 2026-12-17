@@ -586,6 +586,10 @@ static void PreSwapOverlays() {
     // Xbox HDD Browser (F5)
     RenderHDDBrowser();
 
+    // Xbox Patches (Tools menu)
+    extern void RenderXboxPatches();
+    RenderXboxPatches();
+
     // Inspector (F1); floating ImGui window
     RenderInspectorPanel(g_pD3DDev);
 

@@ -859,6 +859,15 @@ bool XboxVGames_IsOurLaunch(const char* launch)
 	return false;
 }
 
+bool XboxVGames_IsXboxLaunch(const char* launch)
+{
+	if (!launch) return false;
+	if (XboxVGames_IsOurLaunch(launch)) return true;
+	for (const std::string& l : s_xemuLaunches)
+		if (l == launch) return true;
+	return false;
+}
+
 // The env file xbeloader reads after a game's own (xbeloader main.c
 // load_global_env). Every value is written out, so the file says exactly
 // what the page shows; switches xbeloader only tests for presence are left

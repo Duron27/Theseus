@@ -13,6 +13,10 @@ void XboxVGames_Poll();
 // True for a Launch line this module injected (an xbeloader game).
 bool XboxVGames_IsOurLaunch(const char* launch);
 
+// True for any Xbox title this module listed: xbeloader's, or a disc image
+// handed to xemu.
+bool XboxVGames_IsXboxLaunch(const char* launch);
+
 // The folder being scanned (setting, else <user data>/XboxGames).
 const char* XboxVGames_Root();
 const char* XboxVGames_Folder();

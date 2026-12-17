@@ -899,6 +899,7 @@ DESKTOP_SRCS_PLATFORM = \
 	$(THESEUS_SRC)/desktop/esde.cpp \
 	$(THESEUS_SRC)/desktop/esde_vgames.cpp \
 	$(THESEUS_SRC)/desktop/xbox_vgames.cpp \
+	$(THESEUS_SRC)/desktop/xbox_patches.cpp \
 	$(THESEUS_SRC)/desktop/xbox_host.cpp \
 	$(THESEUS_SRC)/desktop/xbox_embed.cpp \
 	$(THESEUS_SRC)/desktop/icon_compress.cpp \
